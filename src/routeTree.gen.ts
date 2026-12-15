@@ -10,33 +10,206 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AudioRouteImport } from './routes/audio'
+import { Route as MessagesRouteImport } from './routes/messages'
+import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as ProfileRouteImport } from './routes/profile'
+import { Route as ReelsRouteImport } from './routes/reels'
+import { Route as SearchRouteImport } from './routes/search'
+import { Route as TermsRouteImport } from './routes/terms'
+import { Route as AskUsernameRouteImport } from './routes/ask.$username'
+import { Route as InviteCodeRouteImport } from './routes/invite.$code'
+import { Route as SecretsIndexRouteImport } from './routes/secrets.index'
+import { Route as SecretsChatRouteImport } from './routes/secrets.chat'
+import { Route as ApiPublicVyzunAiRouteImport } from './routes/api/public/vyzun-ai'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AudioRoute = AudioRouteImport.update({
+  id: '/audio',
+  path: '/audio',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MessagesRoute = MessagesRouteImport.update({
+  id: '/messages',
+  path: '/messages',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReelsRoute = ReelsRouteImport.update({
+  id: '/reels',
+  path: '/reels',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SearchRoute = SearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AskUsernameRoute = AskUsernameRouteImport.update({
+  id: '/ask/$username',
+  path: '/ask/$username',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteCodeRoute = InviteCodeRouteImport.update({
+  id: '/invite/$code',
+  path: '/invite/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecretsIndexRoute = SecretsIndexRouteImport.update({
+  id: '/secrets/',
+  path: '/secrets/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecretsChatRoute = SecretsChatRouteImport.update({
+  id: '/secrets/chat',
+  path: '/secrets/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicVyzunAiRoute = ApiPublicVyzunAiRouteImport.update({
+  id: '/api/public/vyzun-ai',
+  path: '/api/public/vyzun-ai',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/audio': typeof AudioRoute
+  '/messages': typeof MessagesRoute
+  '/notifications': typeof NotificationsRoute
+  '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
+  '/reels': typeof ReelsRoute
+  '/search': typeof SearchRoute
+  '/terms': typeof TermsRoute
+  '/ask/$username': typeof AskUsernameRoute
+  '/invite/$code': typeof InviteCodeRoute
+  '/secrets/chat': typeof SecretsChatRoute
+  '/secrets/': typeof SecretsIndexRoute
+  '/api/public/vyzun-ai': typeof ApiPublicVyzunAiRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/audio': typeof AudioRoute
+  '/messages': typeof MessagesRoute
+  '/notifications': typeof NotificationsRoute
+  '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
+  '/reels': typeof ReelsRoute
+  '/search': typeof SearchRoute
+  '/terms': typeof TermsRoute
+  '/ask/$username': typeof AskUsernameRoute
+  '/invite/$code': typeof InviteCodeRoute
+  '/secrets/chat': typeof SecretsChatRoute
+  '/secrets': typeof SecretsIndexRoute
+  '/api/public/vyzun-ai': typeof ApiPublicVyzunAiRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/audio': typeof AudioRoute
+  '/messages': typeof MessagesRoute
+  '/notifications': typeof NotificationsRoute
+  '/privacy': typeof PrivacyRoute
+  '/profile': typeof ProfileRoute
+  '/reels': typeof ReelsRoute
+  '/search': typeof SearchRoute
+  '/terms': typeof TermsRoute
+  '/ask/$username': typeof AskUsernameRoute
+  '/invite/$code': typeof InviteCodeRoute
+  '/secrets/chat': typeof SecretsChatRoute
+  '/secrets/': typeof SecretsIndexRoute
+  '/api/public/vyzun-ai': typeof ApiPublicVyzunAiRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/audio'
+    | '/messages'
+    | '/notifications'
+    | '/privacy'
+    | '/profile'
+    | '/reels'
+    | '/search'
+    | '/terms'
+    | '/ask/$username'
+    | '/invite/$code'
+    | '/secrets/chat'
+    | '/secrets/'
+    | '/api/public/vyzun-ai'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/audio'
+    | '/messages'
+    | '/notifications'
+    | '/privacy'
+    | '/profile'
+    | '/reels'
+    | '/search'
+    | '/terms'
+    | '/ask/$username'
+    | '/invite/$code'
+    | '/secrets/chat'
+    | '/secrets'
+    | '/api/public/vyzun-ai'
+  id:
+    | '__root__'
+    | '/'
+    | '/audio'
+    | '/messages'
+    | '/notifications'
+    | '/privacy'
+    | '/profile'
+    | '/reels'
+    | '/search'
+    | '/terms'
+    | '/ask/$username'
+    | '/invite/$code'
+    | '/secrets/chat'
+    | '/secrets/'
+    | '/api/public/vyzun-ai'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AudioRoute: typeof AudioRoute
+  MessagesRoute: typeof MessagesRoute
+  NotificationsRoute: typeof NotificationsRoute
+  PrivacyRoute: typeof PrivacyRoute
+  ProfileRoute: typeof ProfileRoute
+  ReelsRoute: typeof ReelsRoute
+  SearchRoute: typeof SearchRoute
+  TermsRoute: typeof TermsRoute
+  AskUsernameRoute: typeof AskUsernameRoute
+  InviteCodeRoute: typeof InviteCodeRoute
+  SecretsChatRoute: typeof SecretsChatRoute
+  SecretsIndexRoute: typeof SecretsIndexRoute
+  ApiPublicVyzunAiRoute: typeof ApiPublicVyzunAiRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +221,115 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/audio': {
+      id: '/audio'
+      path: '/audio'
+      fullPath: '/audio'
+      preLoaderRoute: typeof AudioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/messages': {
+      id: '/messages'
+      path: '/messages'
+      fullPath: '/messages'
+      preLoaderRoute: typeof MessagesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reels': {
+      id: '/reels'
+      path: '/reels'
+      fullPath: '/reels'
+      preLoaderRoute: typeof ReelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/search': {
+      id: '/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof SearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ask/$username': {
+      id: '/ask/$username'
+      path: '/ask/$username'
+      fullPath: '/ask/$username'
+      preLoaderRoute: typeof AskUsernameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/$code': {
+      id: '/invite/$code'
+      path: '/invite/$code'
+      fullPath: '/invite/$code'
+      preLoaderRoute: typeof InviteCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/secrets/': {
+      id: '/secrets/'
+      path: '/secrets'
+      fullPath: '/secrets/'
+      preLoaderRoute: typeof SecretsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/secrets/chat': {
+      id: '/secrets/chat'
+      path: '/secrets/chat'
+      fullPath: '/secrets/chat'
+      preLoaderRoute: typeof SecretsChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/vyzun-ai': {
+      id: '/api/public/vyzun-ai'
+      path: '/api/public/vyzun-ai'
+      fullPath: '/api/public/vyzun-ai'
+      preLoaderRoute: typeof ApiPublicVyzunAiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AudioRoute: AudioRoute,
+  MessagesRoute: MessagesRoute,
+  NotificationsRoute: NotificationsRoute,
+  PrivacyRoute: PrivacyRoute,
+  ProfileRoute: ProfileRoute,
+  ReelsRoute: ReelsRoute,
+  SearchRoute: SearchRoute,
+  TermsRoute: TermsRoute,
+  AskUsernameRoute: AskUsernameRoute,
+  InviteCodeRoute: InviteCodeRoute,
+  SecretsChatRoute: SecretsChatRoute,
+  SecretsIndexRoute: SecretsIndexRoute,
+  ApiPublicVyzunAiRoute: ApiPublicVyzunAiRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

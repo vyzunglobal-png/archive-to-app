@@ -1,0 +1,76 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797328367087,
+      "tag": "0000_vyzun_core_creator_safety",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797328393448,
+      "tag": "0001_vyzun_live_features",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797328428325,
+      "tag": "0002_vyzun_safety_engagement_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797328461157,
+      "tag": "0003_production_feeds_media_privacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797328497310,
+      "tag": "0004_authoritative_scores_and_text_validation",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797328520647,
+      "tag": "0005_private_chat_admission_and_feed_totals",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797328547488,
+      "tag": "0006_hints_chat_prefs_sponsored_streaks",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797328577734,
+      "tag": "0007_post_comments",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797328602131,
+      "tag": "0008_feed_post_save_hide_block",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797328661399,
+      "tag": "0009_restore_untracked_schema",
+      "breakpoints": true
+    }
+  ]
+}

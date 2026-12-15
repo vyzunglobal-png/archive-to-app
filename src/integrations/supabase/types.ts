@@ -382,12 +382,46 @@ export type Database = {
           },
         ]
       }
+      campus_pin_hints: {
+        Row: {
+          hint: string
+          pin_id: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          hint: string
+          pin_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          hint?: string
+          pin_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "campus_pin_hints_pin_id_fkey"
+            columns: ["pin_id"]
+            isOneToOne: true
+            referencedRelation: "campus_pins"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       campus_pins: {
         Row: {
           created_at: string
           emoji: string
           expires_at: string
+          glow: boolean
+          hint_price_cents: number | null
           id: string
+          lat: number | null
+          lng: number | null
           note: string
           user_id: string
           x: number
@@ -398,17 +432,25 @@ export type Database = {
           created_at?: string
           emoji?: string
           expires_at?: string
+          glow?: boolean
+          hint_price_cents?: number | null
           id?: string
+          lat?: number | null
+          lng?: number | null
           note?: string
           user_id: string
-          x: number
-          y: number
+          x?: number
+          y?: number
         }
         Update: {
           created_at?: string
           emoji?: string
           expires_at?: string
+          glow?: boolean
+          hint_price_cents?: number | null
           id?: string
+          lat?: number | null
+          lng?: number | null
           note?: string
           user_id?: string
           x?: number
@@ -2286,6 +2328,17 @@ export type Database = {
         }[]
       }
       reveal_hints: { Args: { _kind: string; _target: string }; Returns: Json }
+      save_campus_pin: {
+        Args: {
+          _emoji: string
+          _hint?: string
+          _hint_price_cents?: number
+          _lat: number
+          _lng: number
+          _note: string
+        }
+        Returns: string
+      }
       start_direct_chat: { Args: { _username: string }; Returns: string }
       start_rewarded_ad: {
         Args: { _kind: string; _target: string; _tier: number }

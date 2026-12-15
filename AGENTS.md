@@ -48,3 +48,6 @@ use the editor.
 
 - Creator summaries use the authenticated USD aggregate RPC and account-scoped short-lived query cache; never sum mixed currencies or fetch the entire earnings ledger, to preserve accounting accuracy and bounded transfers.
 - Settings and their child sheets use opaque vz-modal-backdrop/vz-modal-surface styles; preserve theme text tokens while preventing underlying page bleed-through.
+- The Vibe Map is plain Leaflet loaded in an effect (`VibeMap.tsx`) with markers drawn imperatively; React state must not track map move/zoom. Why: SSR safety and no re-renders while dragging.
+- Map pins are saved only through the `save_campus_pin` RPC; hint text lives in owner-only `campus_pin_hints` and `campus_pins.glow` is server-set. Why: pin and hint stay atomic, and paid hints/glow can't be read or forged on the device.
+- "Near Me" location is rounded and kept in component state only, never stored or sent. Why: live GPS must not reach other users.

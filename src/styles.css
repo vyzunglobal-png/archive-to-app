@@ -942,3 +942,15 @@ body:has(.studio-shell) nav[aria-label="Primary"], body:has(.vz-chat-thread) nav
 body:has(.vz-modal-backdrop) { overflow-y: hidden; }
 body:has(.vz-modal-backdrop) nav[aria-label="Primary"] { display: none; }
 .vz-settings-modal section { content-visibility: auto; contain-intrinsic-size: auto 76px; }
+
+/* Vibe Map (Leaflet) */
+.vz-map { background: var(--background); font: inherit; }
+.vz-map .leaflet-bottom { bottom: 3.75rem; }
+.vz-map .leaflet-control-attribution { border-radius: 999px 0 0 999px; background: color-mix(in oklab, var(--background) 85%, transparent); color: var(--muted-foreground); font-size: 9px; }
+.vz-map .leaflet-control-attribution a { color: inherit; }
+html:not(.theme-light) .vz-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(0.45) brightness(0.92) contrast(0.92); }
+.vz-map .vz-pin { background: none; border: 0; }
+.vz-map .vz-pin:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 30%; }
+.vz-pin-glow { box-shadow: 0 0 0 2px var(--vz-gold), 0 0 18px 4px var(--vz-gold); animation: vz-pin-glow 2s ease-in-out infinite; }
+@keyframes vz-pin-glow { 50% { box-shadow: 0 0 0 2px var(--vz-gold), 0 0 28px 9px var(--vz-gold); } }
+@media (prefers-reduced-motion: reduce) { .vz-pin-glow { animation: none; } }

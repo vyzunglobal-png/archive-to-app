@@ -1,4 +1,4 @@
-import { Bell, Crown, Gift, Ghost, LocateFixed, Megaphone, MapPin, Radio, Search, Sparkles, Store, Swords, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { Bell, Crown, Gift, Ghost, Layers, LocateFixed, Megaphone, MapPin, Radio, Search, Sparkles, Store, Swords, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +7,7 @@ import type { PaidAction } from "./PaidActionSheet";
 import { ActionDialog } from "./ActionDialog";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { supabase } from "@/integrations/supabase/client";
-import { campusPinsKey, filterPins, findPinByUsername, formatHintPrice, HINT_TIERS, normalizePinLocation, parseMapSearch, PIN_EMOJIS, SEARCH_DEBOUNCE_MS, searchPlaces, useCampusPins, useFriendIds, type CampusPin, type LatLng, type MapFilter, type PlaceResult } from "@/lib/campus-pins";
+import { campusPinsKey, filterPins, findPinByUsername, formatHintPrice, HINT_TIERS, normalizePinLocation, parseMapSearch, PIN_EMOJIS, SEARCH_DEBOUNCE_MS, searchPlaces, useCampusPins, useFriendIds, type CampusPin, type LatLng, type MapFilter, type MapLayer, type PlaceResult } from "@/lib/campus-pins";
 import { VibeMap, type VibeMapHandle } from "./VibeMap";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +33,9 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
   const [locating, setLocating] = useState(false);
   const [query, setQuery] = useState("");
   const [places, setPlaces] = useState<PlaceResult[]>([]);
+  const [placeNote, setPlaceNote] = useState<string | null>(null);
+  const [layer, setLayer] = useState<MapLayer>("street");
+  const search = useRef<{ timer?: ReturnType<typeof setTimeout>; run?: AbortController; done?: string; chosen?: string }>({});
   const [searchState, setSearchState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -58,24 +61,47 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
   const parsed = useMemo(() => parseMapSearch(query), [query]);
   const placeQuery = parsed?.kind === "place" ? parsed.query : null;
 
-  // Debounced worldwide place search; each new keystroke cancels the request before it.
-  useEffect(() => {
-    if (!placeQuery) { setPlaces([]); setSearchState("idle"); return; }
-    const controller = new AbortController();
-    setSearchState("loading");
-    const timer = setTimeout(() => {
-      searchPlaces(placeQuery, controller.signal)
-        .then(found => { if (!controller.signal.aborted) { setPlaces(found); setSearchState("done"); } })
-        .catch(() => { if (!controller.signal.aborted) { setPlaces([]); setSearchState("error"); } });
-    }, SEARCH_DEBOUNCE_MS);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [placeQuery]);
-
   function goToPlace(place: PlaceResult) {
     setOpen(false);
-    setQuery(place.name);
+    // The name now in the box is a chosen result, not a new search; Enter again returns to this same place.
+    search.current.chosen = place.name; search.current.done = place.name;
+    setQuery(place.name); setPlaces([place]); setPlaceNote(null);
     map.current?.flyTo(place);
+    map.current?.markPlace(place);
   }
+
+  /** Looks a place up now; `fly` goes straight to the top match (Search button / Enter). */
+  function lookUp(text: string, fly: boolean) {
+    const state = search.current;
+    clearTimeout(state.timer);
+    state.run?.abort();
+    const controller = new AbortController();
+    state.run = controller;
+    setSearchState("loading");
+    searchPlaces(text, controller.signal)
+      .then(found => {
+        if (controller.signal.aborted) return;
+        state.done = text;
+        setPlaces(found.places); setPlaceNote(found.note ?? null); setSearchState("done");
+        const top = found.places[0];
+        if (fly && top) goToPlace(top);
+      })
+      .catch(() => { if (!controller.signal.aborted) { setPlaces([]); setPlaceNote(null); setSearchState("error"); } });
+  }
+
+  // Debounced worldwide place search; each new keystroke cancels the request before it.
+  useEffect(() => {
+    const state = search.current;
+    if (placeQuery && placeQuery === state.chosen) return;
+    delete state.chosen;
+    state.run?.abort();
+    if (!placeQuery) { setPlaces([]); setPlaceNote(null); setSearchState("idle"); return; }
+    setSearchState("loading");
+    state.timer = setTimeout(() => lookUp(placeQuery, false), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(state.timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeQuery]);
+  useEffect(() => () => search.current.run?.abort(), []);
 
   async function goToUser(username: string) {
     setOpen(false);
@@ -89,8 +115,17 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
 
   function submitSearch(e: FormEvent) {
     e.preventDefault();
-    if (parsed?.kind === "user") void goToUser(parsed.username);
-    else if (places[0]) goToPlace(places[0]);
+    if (parsed?.kind === "user") { void goToUser(parsed.username); return; }
+    if (!placeQuery) { if (query.trim()) setSearchNote("Type at least 2 letters of a school, village, town or city."); return; }
+    setOpen(true);
+    const top = places[0];
+    if (searchState === "done" && search.current.done === placeQuery) { if (top) goToPlace(top); }
+    else lookUp(placeQuery, true);
+  }
+
+  function clearSearch() {
+    setQuery(""); setOpen(false); setSearchNote(null);
+    map.current?.markPlace(null);
   }
 
   function chooseFilter(next: MapFilter) {
@@ -198,29 +233,47 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
       </button>
 
       <div className="relative z-20">
-        <form role="search" onSubmit={submitSearch} className="neon-search flex items-center gap-2 px-4">
+        <form role="search" onSubmit={submitSearch} className="neon-search flex items-center gap-2 pl-4 pr-1.5">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input
             value={query}
             onChange={e => { setQuery(e.target.value); setOpen(true); setSearchNote(null); }}
             onFocus={() => setOpen(true)}
             type="search" enterKeyHint="search" autoComplete="off" maxLength={120}
-            placeholder="Search any school, city or @username"
+            placeholder="School, village, city or @username"
             aria-label="Search the map"
             className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-hidden placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
           />
-          {query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(""); setOpen(false); setSearchNote(null); }} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground"><X className="h-4 w-4" /></button>}
+          {query && <button type="button" aria-label="Clear search" onClick={clearSearch} className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground"><X className="h-4 w-4" /></button>}
+          <button type="submit" className="shrink-0 rounded-full bg-gradient-vyzun px-3.5 py-1.5 text-xs font-bold text-primary-foreground tap active:tap-active">Search</button>
         </form>
         {showResults && (
           <div className="absolute inset-x-0 top-full mt-1 max-h-64 overflow-y-auto rounded-2xl border border-glass-border bg-background p-1 shadow-lg">
             {parsed?.kind === "user" && <button type="button" onClick={() => void goToUser(parsed.username)} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold hover:bg-muted"><MapPin className="h-4 w-4 shrink-0 text-cyan" />Jump to @{parsed.username}'s pin</button>}
             {parsed?.kind === "place" && searchState === "loading" && <p role="status" className="px-3 py-2.5 text-sm text-muted-foreground">Searching…</p>}
-            {parsed?.kind === "place" && searchState === "error" && <p role="alert" className="px-3 py-2.5 text-sm text-muted-foreground">Search isn't reachable right now. Try again in a moment.</p>}
-            {parsed?.kind === "place" && searchState === "done" && places.length === 0 && <p role="status" className="px-3 py-2.5 text-sm text-muted-foreground">No places found. Try adding the city or country.</p>}
+            {parsed?.kind === "place" && searchState === "error" && (
+              <div role="alert" className="space-y-2 px-3 py-2.5 text-sm text-muted-foreground">
+                <p>Search isn't reachable right now. Check your connection and try again.</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => lookUp(parsed.query, false)}>Try again</Button>
+              </div>
+            )}
+            {parsed?.kind === "place" && searchState === "done" && places.length === 0 && (
+              <div role="status" className="space-y-1.5 px-3 py-2.5 text-sm">
+                <p className="font-semibold">No place found for "{parsed.query}".</p>
+                <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                  <li>Try another spelling, such as "Munda" for "Mundha", or the English spelling.</li>
+                  <li>Add the district or state, like "Mundha Pande Moradabad".</li>
+                  <li>For a small school, search its village or town, then zoom in with Satellite on.</li>
+                </ul>
+                <Button type="button" size="sm" variant="outline" onClick={() => lookUp(parsed.query, false)}>Try again</Button>
+              </div>
+            )}
+            {parsed?.kind === "place" && searchState === "done" && placeNote && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{placeNote}</p>}
             {parsed?.kind === "place" && searchState === "done" && places.map(place => (
-              <button key={place.id} type="button" onClick={() => goToPlace(place)} className="block w-full rounded-xl px-3 py-2 text-left hover:bg-muted">
-                <span className="block truncate text-sm font-semibold">{place.name}</span>
-                {place.detail && <span className="block truncate text-xs text-muted-foreground">{place.detail}</span>}
+              <button key={place.id} type="button" onClick={() => goToPlace(place)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-xl px-3 py-2 text-left hover:bg-muted">
+                <span className="truncate text-sm font-semibold">{place.name}</span>
+                <span className="rounded-full border border-glass-border px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">{place.kind}</span>
+                {place.detail && <span className="col-span-2 truncate text-xs text-muted-foreground">{place.detail}</span>}
               </button>
             ))}
           </div>
@@ -239,12 +292,13 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
       {filterNote && <p role="status" className="px-1 text-xs text-muted-foreground">{filterNote}</p>}
 
       <div className={cn("relative isolate h-[65dvh] min-h-[460px] overflow-hidden rounded-3xl border border-glass-border bg-background", placing && "ring-2 ring-cyan")}>
-        <VibeMap ref={map} pins={visible} myId={myId} placing={placing} onPick={pickSpot} onSelect={setSelected} />
+        <VibeMap ref={map} pins={visible} layer={layer} myId={myId} placing={placing} onPick={pickSpot} onSelect={setSelected} />
 
         <div className="absolute right-3 top-14 z-10 flex flex-col gap-1">
           <Button variant="outline" size="icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()} className="h-9 w-9 bg-background"><Plus className="h-4 w-4" /></Button>
           <Button variant="outline" size="icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()} className="h-9 w-9 bg-background"><Minus className="h-4 w-4" /></Button>
           <Button variant="outline" size="icon" aria-label="Reset map" onClick={() => map.current?.reset()} className="h-9 w-9 bg-background"><RotateCcw className="h-4 w-4" /></Button>
+          <Button variant="outline" size="icon" aria-pressed={layer === "satellite"} aria-label={layer === "satellite" ? "Switch to street map" : "Switch to satellite view"} title={layer === "satellite" ? "Street map" : "Satellite"} onClick={() => setLayer(layer === "satellite" ? "street" : "satellite")} className={cn("h-9 w-9 bg-background", layer === "satellite" && "border-cyan text-cyan")}><Layers className="h-4 w-4" /></Button>
         </div>
 
         <button

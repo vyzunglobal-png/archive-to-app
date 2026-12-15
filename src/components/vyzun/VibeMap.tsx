@@ -2,19 +2,31 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_CENTER, DEFAULT_ZOOM, type CampusPin, type LatLng } from "@/lib/campus-pins";
+import { DEFAULT_CENTER, DEFAULT_ZOOM, type CampusPin, type LatLng, type MapLayer } from "@/lib/campus-pins";
 
 export type VibeMapHandle = {
   zoomIn: () => void;
   zoomOut: () => void;
   reset: () => void;
   flyTo: (target: LatLng & { zoom?: number; bounds?: [[number, number], [number, number]] }) => void;
+  /** Shows a marker on a searched place (not a user pin), or clears it with null. */
+  markPlace: (place: (LatLng & { name: string }) | null) => void;
 };
 
-type Props = { pins: CampusPin[]; myId?: string | undefined; placing: boolean; onPick: (spot: LatLng) => void; onSelect: (pin: CampusPin) => void };
+type Props = { pins: CampusPin[]; myId?: string | undefined; placing: boolean; layer: MapLayer; onPick: (spot: LatLng) => void; onSelect: (pin: CampusPin) => void };
 
-const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
+/** The map zooms past the sharpest tiles each source has (`native`) by enlarging them, so villages and streets can be inspected closely. */
+const MAX_ZOOM = 21;
+const OSM = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
+const ESRI = 'Imagery © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a>, Maxar, Earthstar Geographics';
+const LAYERS: Record<MapLayer, ReadonlyArray<{ url: string; native: number; attribution: string }>> = {
+  street: [{ url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", native: 19, attribution: OSM }],
+  // Rural imagery stops at zoom 18; place names and roads are drawn over the photos.
+  satellite: [
+    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: ESRI },
+    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: "" },
+  ],
+};
 
 function calm() {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -44,20 +56,62 @@ function pinElement(pin: CampusPin, mine: boolean) {
   return root;
 }
 
+/** Marker for a searched place: a magenta drop with the place name, clearly different from user pins. */
+function placeElement(name: string) {
+  const root = document.createElement("div");
+  root.className = "flex w-40 flex-col items-center";
+  const drop = document.createElement("span");
+  drop.className = "mt-1.5 block h-6 w-6 rotate-45 rounded-[50%_50%_0_50%] border-2 border-background bg-magenta shadow-lg";
+  const label = document.createElement("span");
+  label.className = "mt-2 max-w-full truncate rounded-full border border-glass-border bg-background px-2 py-0.5 text-[10px] font-semibold text-foreground";
+  label.textContent = name;
+  root.append(drop, label);
+  return root;
+}
+
 const signature = (pin: CampusPin, mine: boolean) => [pin.lat, pin.lng, pin.emoji, pin.avatar_url, pin.glow, pin.pending, pin.username, pin.note, mine].join("|");
 
 /** Real zoomable world map. Pins are drawn imperatively so dragging and zooming never re-render React. */
-export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins, myId, placing, onPick, onSelect }, ref) {
+export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins, myId, placing, layer, onPick, onSelect }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const lib = useRef<typeof Leaflet | null>(null);
   const map = useRef<Leaflet.Map | null>(null);
   const markers = useRef(new Map<string, { marker: Leaflet.Marker; sig: string }>());
-  const live = useRef({ pins, myId, placing, onPick, onSelect });
-  live.current = { pins, myId, placing, onPick, onSelect };
+  const live = useRef({ pins, myId, placing, layer, onPick, onSelect });
+  live.current = { pins, myId, placing, layer, onPick, onSelect };
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [tileTrouble, setTileTrouble] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const tiles = useRef<Leaflet.TileLayer | null>(null);
+  const tiles = useRef<Leaflet.TileLayer[]>([]);
+  const place = useRef<{ target: (LatLng & { name: string }) | null; marker: Leaflet.Marker | null }>({ target: null, marker: null });
+
+  function drawLayer() {
+    const L = lib.current, m = map.current;
+    if (!L || !m) return;
+    for (const old of tiles.current) old.remove();
+    let loaded = 0, failed = 0;
+    tiles.current = LAYERS[live.current.layer].map((source, index) => {
+      const tile = L.tileLayer(source.url, { maxZoom: MAX_ZOOM, maxNativeZoom: source.native, attribution: source.attribution, crossOrigin: true, zIndex: index + 1 });
+      if (index === 0) {
+        tile.on("tileload", () => { loaded += 1; failed = 0; setTileTrouble(false); });
+        tile.on("tileerror", () => { failed += 1; if (failed >= 4 || loaded === 0) setTileTrouble(true); });
+      }
+      return tile.addTo(m);
+    });
+    setTileTrouble(false);
+  }
+
+  function drawPlace() {
+    const L = lib.current, m = map.current;
+    place.current.marker?.remove();
+    place.current.marker = null;
+    const target = place.current.target;
+    if (!L || !m || !target) return;
+    place.current.marker = L.marker([target.lat, target.lng], {
+      icon: L.divIcon({ html: placeElement(target.name), className: "vz-pin", iconSize: [160, 60], iconAnchor: [80, 35] }),
+      interactive: false, keyboard: false, alt: `Searched place: ${target.name}`, zIndexOffset: -100,
+    }).addTo(m);
+  }
 
   function syncMarkers() {
     const L = lib.current, m = map.current;
@@ -98,17 +152,14 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
         const L = (mod as { default?: typeof Leaflet }).default ?? mod;
         const el = box.current;
         if (cancelled || !el) return;
-        const m = L.map(el, { center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], zoom: DEFAULT_ZOOM, minZoom: 2, maxZoom: 19, zoomControl: false, worldCopyJump: true });
+        const m = L.map(el, { center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], zoom: DEFAULT_ZOOM, minZoom: 2, maxZoom: MAX_ZOOM, zoomControl: false, worldCopyJump: true });
         m.attributionControl.setPrefix(false);
-        let loaded = 0, failed = 0;
-        const layer = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION, crossOrigin: true });
-        layer.on("tileload", () => { loaded += 1; failed = 0; setTileTrouble(false); });
-        layer.on("tileerror", () => { failed += 1; if (failed >= 4 || loaded === 0) setTileTrouble(true); });
-        layer.addTo(m);
         m.on("click", (e: Leaflet.LeafletMouseEvent) => { if (live.current.placing) live.current.onPick({ lat: e.latlng.lat, lng: e.latlng.lng }); });
         observer = new ResizeObserver(() => m.invalidateSize());
         observer.observe(el);
-        lib.current = L; map.current = m; tiles.current = layer;
+        lib.current = L; map.current = m;
+        drawLayer();
+        drawPlace();
         syncMarkers();
         setStatus("ready");
       } catch {
@@ -120,12 +171,14 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
       observer?.disconnect();
       markers.current.clear();
       try { map.current?.remove(); } catch { /* already gone */ }
-      map.current = null; tiles.current = null;
+      map.current = null; tiles.current = []; place.current.marker = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
   useEffect(() => { syncMarkers(); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { drawLayer(); }, [layer]);
 
   useImperativeHandle(ref, () => ({
     zoomIn: () => map.current?.zoomIn(1),
@@ -135,14 +188,18 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
       const m = map.current;
       if (!m) return;
       const options = { animate: !calm(), duration: 1.4 };
-      if (target.bounds) m.flyToBounds(target.bounds, { ...options, maxZoom: 17, padding: [24, 24] });
+      if (target.bounds) m.flyToBounds(target.bounds, { ...options, maxZoom: 12, padding: [24, 24] });
       else m.flyTo([target.lat, target.lng], target.zoom ?? 16, options);
     },
+    markPlace: (target) => { place.current.target = target; drawPlace(); },
   }), []);
 
   return (
     <>
-      <div ref={box} className={`vz-map absolute inset-0 z-0 ${placing ? "cursor-crosshair" : ""}`} role="application" aria-label="Vibe Map" />
+      {/* Leaflet owns the inner element's classes, so the changing ones sit on this wrapper. */}
+      <div className={`vz-map absolute inset-0 z-0 ${placing ? "vz-map-placing" : ""} ${layer === "satellite" ? "vz-map-sat" : ""}`}>
+        <div ref={box} className="absolute inset-0" role="application" aria-label="Vibe Map" />
+      </div>
       {status === "loading" && <p role="status" className="pointer-events-none absolute inset-0 z-[1] grid place-items-center bg-background text-sm text-muted-foreground">Loading map…</p>}
       {status === "error" && (
         <div role="alert" className="absolute inset-0 z-[1] grid place-content-center gap-3 bg-background p-6 text-center">
@@ -154,7 +211,7 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
       {status === "ready" && tileTrouble && (
         <p role="status" className="absolute inset-x-6 top-1/2 z-[2] -translate-y-1/2 rounded-xl border border-glass-border bg-background px-3 py-2 text-center text-xs font-semibold">
           Map images are slow to load right now. Pins still work.{" "}
-          <button className="text-cyan underline" onClick={() => { setTileTrouble(false); tiles.current?.redraw(); }}>Retry</button>
+          <button className="text-cyan underline" onClick={() => { setTileTrouble(false); for (const tile of tiles.current) tile.redraw(); }}>Retry</button>
         </p>
       )}
     </>

@@ -944,7 +944,7 @@ body:has(.vz-modal-backdrop) nav[aria-label="Primary"] { display: none; }
 .vz-settings-modal section { content-visibility: auto; contain-intrinsic-size: auto 76px; }
 
 /* Vibe Map (Leaflet) */
-.vz-map { background: var(--background); font: inherit; }
+.vz-map .leaflet-container { background: var(--background); font: inherit; }
 .vz-map .leaflet-bottom { bottom: 3.75rem; }
 .vz-map .leaflet-control-attribution { border-radius: 999px 0 0 999px; background: color-mix(in oklab, var(--background) 85%, transparent); color: var(--muted-foreground); font-size: 9px; }
 .vz-map .leaflet-control-attribution a { color: inherit; }

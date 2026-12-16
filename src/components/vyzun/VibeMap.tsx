@@ -85,6 +85,15 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
   const tiles = useRef<Leaflet.TileLayer[]>([]);
   const place = useRef<{ target: (LatLng & { name: string }) | null; marker: Leaflet.Marker | null }>({ target: null, marker: null });
 
+  // Leaflet ignores zoom taps while a zoom is animating, so quick taps on + / − are queued here and applied in turn.
+  const wanted = useRef<number | null>(null);
+  function stepZoom(delta: number) {
+    const m = map.current;
+    if (!m) return;
+    wanted.current = Math.min(m.getMaxZoom(), Math.max(m.getMinZoom(), Math.round(wanted.current ?? m.getZoom()) + delta));
+    m.setZoom(wanted.current);
+  }
+
   function drawLayer() {
     const L = lib.current, m = map.current;
     if (!L || !m) return;
@@ -155,6 +164,15 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
         const m = L.map(el, { center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], zoom: DEFAULT_ZOOM, minZoom: 2, maxZoom: MAX_ZOOM, zoomControl: false, worldCopyJump: true });
         m.attributionControl.setPrefix(false);
         m.on("click", (e: Leaflet.LeafletMouseEvent) => { if (live.current.placing) live.current.onPick({ lat: e.latlng.lat, lng: e.latlng.lng }); });
+        m.on("zoomend", () => {
+          const goal = wanted.current;
+          if (goal === null) return;
+          if (Math.abs(m.getZoom() - goal) < 0.01) wanted.current = null; else m.setZoom(goal);
+        });
+        // A pinch, drag or scroll on the map itself takes over from queued button taps.
+        const release = () => { wanted.current = null; };
+        el.addEventListener("pointerdown", release);
+        el.addEventListener("wheel", release, { passive: true });
         observer = new ResizeObserver(() => m.invalidateSize());
         observer.observe(el);
         lib.current = L; map.current = m;
@@ -181,12 +199,13 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
   useEffect(() => { drawLayer(); }, [layer]);
 
   useImperativeHandle(ref, () => ({
-    zoomIn: () => map.current?.zoomIn(1),
-    zoomOut: () => map.current?.zoomOut(1),
-    reset: () => map.current?.flyTo([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM, { animate: !calm(), duration: 1 }),
+    zoomIn: () => stepZoom(1),
+    zoomOut: () => stepZoom(-1),
+    reset: () => { wanted.current = null; map.current?.flyTo([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM, { animate: !calm(), duration: 1 }); },
     flyTo: (target) => {
       const m = map.current;
       if (!m) return;
+      wanted.current = null;
       const options = { animate: !calm(), duration: 1.4 };
       if (target.bounds) m.flyToBounds(target.bounds, { ...options, maxZoom: 12, padding: [24, 24] });
       else m.flyTo([target.lat, target.lng], target.zoom ?? 16, options);

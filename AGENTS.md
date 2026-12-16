@@ -51,3 +51,6 @@ use the editor.
 - The Vibe Map is plain Leaflet loaded in an effect (`VibeMap.tsx`) with markers drawn imperatively; React state must not track map move/zoom. Why: SSR safety and no re-renders while dragging.
 - Map pins are saved only through the `save_campus_pin` RPC; hint text lives in owner-only `campus_pin_hints` and `campus_pins.glow` is server-set. Why: pin and hint stay atomic, and paid hints/glow can't be read or forged on the device.
 - "Near Me" location is rounded and kept in component state only, never stored or sent. Why: live GPS must not reach other users.
+- Map place search goes through `searchPlaces` (Nominatim unfiltered, then Photon, then a romanized-Hindi spelling); results are ranked by matched words, never dropped by place type. Why: tiny villages and local schools must stay findable.
+- Map base layers are OpenStreetMap standard (street) and Esri World Imagery (satellite, native zoom capped below the map's max); do not load CARTO basemaps. Why: CARTO needs a key, and rural imagery returns placeholder tiles past its native zoom.
+- Classes that change at runtime go on the wrapper around the Leaflet container, never on the container itself. Why: React rewriting `className` wipes Leaflet's own classes.

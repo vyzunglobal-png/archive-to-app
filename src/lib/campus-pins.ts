@@ -123,11 +123,13 @@ export function romanizeHindi(text: string): string | null {
 const words = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 const nameWords = (text: string) => words(text).filter(word => !FILLER_WORDS.has(word) && !(word in PLACE_KINDS));
 
-/** A result is a real match when it shares the start of at least one searched word; the rest are the engine's guesses. */
-function matchesQuery(query: string, place: PlaceResult & { haystack?: string }) {
+/** How many of the searched words a result carries (by their first letters). Zero means it is only the engine's guess. */
+function matchCount(query: string, place: PlaceResult & { haystack?: string }) {
   const hay = words(place.haystack ?? `${place.name} ${place.detail}`);
-  return nameWords(query).some(word => { const stem = word.slice(0, Math.min(word.length, 4)); return hay.some(h => h.startsWith(stem)); });
+  return nameWords(query).filter(word => { const stem = word.slice(0, Math.min(word.length, 4)); return hay.some(h => h.startsWith(stem)); }).length;
 }
+const matchesQuery = (query: string, place: PlaceResult & { haystack?: string }) => matchCount(query, place) > 0;
+const matchesWholeName = (query: string, place: PlaceResult & { haystack?: string }) => { const wanted = nameWords(query).length; return wanted > 0 && matchCount(query, place) === wanted; };
 
 const kindLabel = (kind: string) => kind.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 
@@ -191,7 +193,8 @@ async function lookUp(spellings: string[], signal?: AbortSignal): Promise<{ plac
       const found = await engine(spelling, signal).catch((error: unknown) => { if (signal?.aborted) throw error; return null; });
       if (!found) continue;
       reached = true;
-      const real = found.filter(place => matchesQuery(spelling, place));
+      // Results carrying more of the searched words come first; none are thrown away for being small or obscure.
+      const real = found.filter(place => matchesQuery(spelling, place)).sort((x, y) => matchCount(spelling, y) - matchCount(spelling, x));
       if (real.length) return { places: real, reached };
       guesses.push(...found);
     }
@@ -225,12 +228,12 @@ export async function searchPlaces(query: string, signal?: AbortSignal): Promise
   const plain = words(roman ?? text);
   const kind = plain.map(word => PLACE_KINDS[word]).find(Boolean);
   const rest = plain.filter(word => !(word in PLACE_KINDS)).join(" ");
-  const wholeNameFound = places.some(place => matchesQuery(text, place) && /school|college|university|hospital|clinic|bank|cafe|restaurant|hotel|library|pharmacy/i.test(place.kind));
+  const wholeNameFound = places.some(place => spellings.some(spelling => matchesWholeName(spelling, place)) && /school|college|university|hospital|clinic|bank|cafe|restaurant|hotel|library|pharmacy/i.test(place.kind));
   if (kind && rest.length >= 2 && !wholeNameFound) {
-    const anchor = (await lookUp([rest], signal)).places.find(place => matchesQuery(rest, place));
+    const anchor = (await lookUp([rest], signal)).places.find(place => matchesWholeName(rest, place));
     if (anchor) {
       const nearby = await nominatim(kind, signal, anchor).catch((error: unknown) => { if (signal?.aborted) throw error; return [] as Found[]; });
-      places = [...nearby, anchor, ...places.filter(place => matchesQuery(rest, place))];
+      places = [...nearby, anchor, ...places.filter(place => matchesWholeName(rest, place))];
       reached = true;
       if (!nearby.length) note = `No ${kind} is mapped by name around ${anchor.name} yet. Open ${anchor.name} and switch to Satellite to spot the building.`;
     }

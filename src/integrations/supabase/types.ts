@@ -1845,6 +1845,49 @@ export type Database = {
           },
         ]
       }
+      sponsored_spots: {
+        Row: {
+          active_until: string | null
+          created_at: string
+          id: string
+          lat: number
+          lng: number
+          name: string
+          offer: string
+          owner_id: string
+          place_label: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active_until?: string | null
+          created_at?: string
+          id?: string
+          lat: number
+          lng: number
+          name: string
+          offer?: string
+          owner_id: string
+          place_label?: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          active_until?: string | null
+          created_at?: string
+          id?: string
+          lat?: number
+          lng?: number
+          name?: string
+          offer?: string
+          owner_id?: string
+          place_label?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       sponsored_vibes: {
         Row: {
           body: string
@@ -2336,6 +2379,16 @@ export type Database = {
           _lat: number
           _lng: number
           _note: string
+        }
+        Returns: string
+      }
+      save_sponsored_spot: {
+        Args: {
+          _lat: number
+          _lng: number
+          _name: string
+          _offer: string
+          _place_label: string
         }
         Returns: string
       }

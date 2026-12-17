@@ -92,6 +92,13 @@
       "when": 1797382022884,
       "tag": "0012_sponsored_spots",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797472274891,
+      "tag": "0013_sponsored_spots_policy_merge",
+      "breakpoints": true
     }
   ]
 }

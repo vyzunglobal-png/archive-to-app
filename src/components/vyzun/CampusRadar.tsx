@@ -1,4 +1,4 @@
-import { Bell, Crown, Gift, Ghost, Layers, LocateFixed, Megaphone, MapPin, Radio, Search, Sparkles, Store, Swords, Minus, Plus, RotateCcw, X } from "lucide-react";
+import { Bell, Crown, Gift, Ghost, LocateFixed, Megaphone, MapPin, Navigation, Radio, Search, Sparkles, Store, Swords, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,7 +7,7 @@ import type { PaidAction } from "./PaidActionSheet";
 import { ActionDialog } from "./ActionDialog";
 import { useVyzunSession } from "@/hooks/use-vyzun-session";
 import { supabase } from "@/integrations/supabase/client";
-import { campusPinsKey, filterPins, findPinByUsername, formatHintPrice, HINT_TIERS, normalizePinLocation, parseMapSearch, PIN_EMOJIS, SEARCH_DEBOUNCE_MS, searchPlaces, useCampusPins, useFriendIds, type CampusPin, type LatLng, type MapFilter, type MapLayer, type PlaceResult } from "@/lib/campus-pins";
+import { directionsUrl, isSpotLive, sponsoredSpotsKey, suggestUsernames, useSponsoredSpots, type SponsoredSpot, campusPinsKey, filterPins, findPinByUsername, formatHintPrice, HINT_TIERS, normalizePinLocation, parseMapSearch, PIN_EMOJIS, SEARCH_DEBOUNCE_MS, searchPlaces, useCampusPins, useFriendIds, type CampusPin, type LatLng, type MapFilter, type MapLayer, type PlaceResult } from "@/lib/campus-pins";
 import { VibeMap, type VibeMapHandle } from "./VibeMap";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +17,11 @@ function hoursLeft(expires: string) {
 }
 
 const FILTERS: ReadonlyArray<readonly [MapFilter, string]> = [["all", "All"], ["friends", "Friends"], ["near", "Near Me"]];
+const VIEWS: ReadonlyArray<readonly [MapLayer, string]> = [["street", "Street"], ["satellite", "Satellite"], ["hybrid", "Hybrid"]];
+const SPOT_PIN: PaidAction = { title: "Sponsored Café / Spot Pin", price: "$99/mo", description: "Make your glowing café or spot pin visible to everyone on the Vibe Map, with your offer for students nearby. It goes live only after a verified payment." };
+const field = "w-full rounded-xl border border-glass-border bg-transparent px-3 py-2 text-sm outline-hidden";
+const spotWhere = (label: string, at: LatLng) => label || `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`;
+type CafeForm = { name: string; offer: string; label: string; at: LatLng | null };
 const VIP_GLOW: PaidAction = { title: "VIP Halo", price: "$4.99/mo", description: "A glowing VIP highlight around your pin on the Vibe Map. It switches on only after a verified payment." };
 const chip = "absolute z-10 flex items-center gap-1 rounded-xl border bg-background px-2 py-1.5 text-left text-[10px] font-semibold tap active:tap-active";
 
@@ -39,7 +44,7 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
   const [searchState, setSearchState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [searchNote, setSearchNote] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [placing, setPlacing] = useState(false);
+  const [placing, setPlacing] = useState<"pin" | "spot" | null>(null);
   const [spot, setSpot] = useState<LatLng | null>(null);
   const [emoji, setEmoji] = useState<string>(PIN_EMOJIS[0]);
   const [note, setNote] = useState("");
@@ -49,6 +54,18 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState<CampusPin | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const spots = useSponsoredSpots(myId);
+  const mySpot = spots.data?.find(item => item.owner_id === myId);
+  const [cafeOpen, setCafeOpen] = useState(false);
+  const [cafe, setCafe] = useState<CafeForm>({ name: "", offer: "", label: "", at: null });
+  const [cafeQuery, setCafeQuery] = useState("");
+  const [cafePlaces, setCafePlaces] = useState<PlaceResult[]>([]);
+  const [cafeSearch, setCafeSearch] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const cafeRun = useRef<AbortController | null>(null);
+  const [cafeSaving, setCafeSaving] = useState(false);
+  const [cafeError, setCafeError] = useState<string | null>(null);
+  const [cafeId, setCafeId] = useState<string | null>(null);
+  const shownCafe: SponsoredSpot | undefined = cafeId ? spots.data?.find(item => item.id === cafeId) : undefined;
   const all = pins.data;
   const mine = all?.find(p => p.user_id === myId);
   const myHint = useQuery({
@@ -60,6 +77,10 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
   const visible = useMemo(() => filterPins(all ?? [], filter, { ...(friends.data ? { friendIds: friends.data } : {}), near }), [all, filter, friends.data, near]);
   const parsed = useMemo(() => parseMapSearch(query), [query]);
   const placeQuery = parsed?.kind === "place" ? parsed.query : null;
+  const typedUser = parsed?.kind === "user" ? parsed.username : null;
+  const [userPrefix, setUserPrefix] = useState<string | null>(null);
+  useEffect(() => { const timer = setTimeout(() => setUserPrefix(typedUser), SEARCH_DEBOUNCE_MS); return () => clearTimeout(timer); }, [typedUser]);
+  const userHits = useQuery({ queryKey: ["map-user-suggest", userPrefix], enabled: !!userPrefix, staleTime: 60_000, queryFn: () => suggestUsernames(userPrefix ?? "") });
 
   function goToPlace(place: PlaceResult) {
     setOpen(false);
@@ -148,18 +169,23 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
 
   function startPinning() {
     if (!session) { setNotice("Sign in to drop your pin on the Campus Map."); return; }
-    setPlacing(true);
+    setPlacing("pin");
     setNotice(null);
   }
 
   function pickSpot(at: LatLng) {
+    if (placing === "spot") {
+      setCafe(form => ({ ...form, at: normalizePinLocation(at.lat, at.lng), label: "" }));
+      setPlacing(null); setCafeOpen(true);
+      return;
+    }
     setSpot(normalizePinLocation(at.lat, at.lng));
     setEmoji(mine?.emoji ?? PIN_EMOJIS[0]);
     setNote(mine?.note ?? "");
     setTier(mine?.hint_price_cents ?? null);
     setHint(myHint.data ?? "");
     setWantGlow(false);
-    setPlacing(false);
+    setPlacing(null);
   }
 
   async function savePin() {
@@ -185,6 +211,49 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
     setSelected(null);
     const { error } = await supabase.from("campus_pins").delete().eq("id", pin.id);
     if (error) { cache.setQueryData(campusPinsKey, previous); setNotice("Couldn't remove your pin."); }
+  }
+
+  function openCafe() {
+    if (!session) { setNotice("Sign in to claim a café or spot pin on the map."); return; }
+    setCafe(mySpot ? { name: mySpot.name, offer: mySpot.offer, label: mySpot.place_label, at: { lat: mySpot.lat, lng: mySpot.lng } } : { name: "", offer: "", label: "", at: null });
+    setCafeQuery(""); setCafePlaces([]); setCafeSearch("idle"); setCafeError(null); setCafeOpen(true);
+  }
+
+  function findCafePlace(e: FormEvent) {
+    e.preventDefault(); e.stopPropagation();
+    const text = cafeQuery.trim();
+    if (text.length < 2) return;
+    cafeRun.current?.abort();
+    const controller = new AbortController();
+    cafeRun.current = controller;
+    setCafeSearch("loading");
+    searchPlaces(text, controller.signal)
+      .then(found => { if (!controller.signal.aborted) { setCafePlaces(found.places.slice(0, 5)); setCafeSearch("done"); } })
+      .catch(() => { if (!controller.signal.aborted) { setCafePlaces([]); setCafeSearch("error"); } });
+  }
+
+  function chooseCafePlace(place: PlaceResult) {
+    setCafe(form => ({ ...form, at: normalizePinLocation(place.lat, place.lng), label: [place.name, place.detail].filter(Boolean).join(", ").slice(0, 160) }));
+    setCafePlaces([]); setCafeSearch("idle");
+  }
+
+  async function saveCafe() {
+    const at = cafe.at, name = cafe.name.trim();
+    if (!session || !at || name.length < 2) return;
+    setCafeSaving(true); setCafeError(null);
+    const { data, error } = await supabase.rpc("save_sponsored_spot", { _name: name.slice(0, 60), _offer: cafe.offer.trim().slice(0, 120), _place_label: cafe.label.slice(0, 160), _lat: at.lat, _lng: at.lng });
+    if (error || !data) { setCafeSaving(false); setCafeError("Your café pin couldn't be saved. Try again."); return; }
+    await cache.refetchQueries({ queryKey: sponsoredSpotsKey });
+    setCafeSaving(false); setCafeOpen(false);
+    map.current?.flyTo({ ...at, zoom: 17 });
+    setCafeId(data);
+  }
+
+  async function removeCafe(spotPin: SponsoredSpot) {
+    setCafeId(null);
+    const { error } = await supabase.from("sponsored_spots").delete().eq("id", spotPin.id);
+    if (error) setNotice("Couldn't remove your café pin.");
+    void cache.invalidateQueries({ queryKey: sponsoredSpotsKey });
   }
 
   function pay(action: PaidAction) {
@@ -250,6 +319,9 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
         {showResults && (
           <div className="absolute inset-x-0 top-full mt-1 max-h-64 overflow-y-auto rounded-2xl border border-glass-border bg-background p-1 shadow-lg">
             {parsed?.kind === "user" && <button type="button" onClick={() => void goToUser(parsed.username)} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold hover:bg-muted"><MapPin className="h-4 w-4 shrink-0 text-cyan" />Jump to @{parsed.username}'s pin</button>}
+            {parsed?.kind === "user" && (userHits.data ?? []).filter(name => name.toLowerCase() !== parsed.username).map(name => (
+              <button key={name} type="button" onClick={() => { setQuery(`@${name}`); void goToUser(name.toLowerCase()); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-muted"><span className="font-semibold">@{name}</span></button>
+            ))}
             {parsed?.kind === "place" && searchState === "loading" && <p role="status" className="px-3 py-2.5 text-sm text-muted-foreground">Searching…</p>}
             {parsed?.kind === "place" && searchState === "error" && (
               <div role="alert" className="space-y-2 px-3 py-2.5 text-sm text-muted-foreground">
@@ -292,13 +364,17 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
       {filterNote && <p role="status" className="px-1 text-xs text-muted-foreground">{filterNote}</p>}
 
       <div className={cn("relative isolate h-[65dvh] min-h-[460px] overflow-hidden rounded-3xl border border-glass-border bg-background", placing && "ring-2 ring-cyan")}>
-        <VibeMap ref={map} pins={visible} layer={layer} myId={myId} placing={placing} onPick={pickSpot} onSelect={setSelected} />
+        <VibeMap ref={map} pins={visible} spots={spots.data ?? []} layer={layer} myId={myId} placing={placing !== null} onPick={pickSpot} onSelect={setSelected} onSpot={item => setCafeId(item.id)} />
 
-        <div className="absolute right-3 top-14 z-10 flex flex-col gap-1">
+        <div className="absolute right-3 top-14 z-10 flex flex-col items-end gap-1">
           <Button variant="outline" size="icon" aria-label="Zoom in" onClick={() => map.current?.zoomIn()} className="h-9 w-9 bg-background"><Plus className="h-4 w-4" /></Button>
           <Button variant="outline" size="icon" aria-label="Zoom out" onClick={() => map.current?.zoomOut()} className="h-9 w-9 bg-background"><Minus className="h-4 w-4" /></Button>
           <Button variant="outline" size="icon" aria-label="Reset map" onClick={() => map.current?.reset()} className="h-9 w-9 bg-background"><RotateCcw className="h-4 w-4" /></Button>
-          <Button variant="outline" size="icon" aria-pressed={layer === "satellite"} aria-label={layer === "satellite" ? "Switch to street map" : "Switch to satellite view"} title={layer === "satellite" ? "Street map" : "Satellite"} onClick={() => setLayer(layer === "satellite" ? "street" : "satellite")} className={cn("h-9 w-9 bg-background", layer === "satellite" && "border-cyan text-cyan")}><Layers className="h-4 w-4" /></Button>
+          <div role="group" aria-label="Map view" className="mt-1 flex flex-col overflow-hidden rounded-xl border border-glass-border bg-background">
+            {VIEWS.map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={layer === value} onClick={() => setLayer(value)} className={cn("px-2.5 py-1.5 text-[10px] font-bold text-muted-foreground", layer === value && "bg-gradient-vyzun text-primary-foreground")}>{label}</button>
+            ))}
+          </div>
         </div>
 
         <button
@@ -313,13 +389,13 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
         </button>
 
         <button
-          onClick={() => onPay({ title: "Sponsored Café / Spot Pin", price: "$99/mo", description: "Claim a glowing sponsored pin for your café or local spot, with a deal for students nearby. Your business is verified before the pin goes live." })}
+          onClick={openCafe}
           className={cn(chip, "left-3 top-14 max-w-[62%] border-emerald/50")}
         >
           <Store className="h-3.5 w-3.5 shrink-0 text-emerald" /> <span>Advertise Your Café / Spot here · $99/mo</span>
         </button>
 
-        {placing && <p role="status" className="absolute inset-x-6 top-28 z-10 rounded-xl bg-background px-3 py-2 text-center text-xs font-semibold">Tap any spot to drop your pin · <button className="text-cyan underline" onClick={() => setPlacing(false)}>Cancel</button></p>}
+        {placing && <p role="status" className="absolute inset-x-6 top-28 z-10 rounded-xl bg-background px-3 py-2 text-center text-xs font-semibold">{placing === "spot" ? "Tap the map where your café or spot is" : "Tap any spot to drop your pin"} · <button className="text-cyan underline" onClick={() => { if (placing === "spot") setCafeOpen(true); setPlacing(null); }}>Cancel</button></p>}
         {pins.isSuccess && <span className="absolute bottom-16 left-3 z-10 rounded-full bg-background px-2.5 py-1 text-[10px] font-semibold">● Live · {visible.length} {visible.length === 1 ? "pin" : "pins"}</span>}
         {pins.isError && <span role="alert" className="absolute bottom-16 left-3 z-10 rounded-full bg-background px-2.5 py-1 text-[10px] font-semibold">Pins couldn't load · <button className="text-cyan underline" onClick={() => void pins.refetch()}>Retry</button></span>}
 
@@ -370,6 +446,40 @@ export function CampusRadar({ onPay }: { onPay: (a: PaidAction) => void }) {
               {selected.hint_price_cents && <Button className="bg-gradient-vyzun" onClick={() => pay({ title: "Unlock pin hint", price: formatHintPrice(selected.hint_price_cents ?? 0), description: `See the secret hint @${selected.username ?? "viber"} left on this pin. It unlocks only after a verified payment.` })}>Unlock hint · {formatHintPrice(selected.hint_price_cents)}</Button>}
               {selected.username && <div className="grid grid-cols-2 gap-2"><Button asChild variant="outline"><Link to="/profile" search={{ u: selected.username }}>View profile</Link></Button><Button asChild className="bg-gradient-secret"><Link to="/messages" search={{ to: selected.username }}>Message</Link></Button></div>}
             </>)}
+      </ActionDialog>
+      <ActionDialog title={cafeOpen ? "Claim Your Café / Spot Pin ($99/mo)" : null} description="Your pin shows to you as a preview first. It goes live for everyone after the $99/mo payment." onClose={() => setCafeOpen(false)}>
+        <input value={cafe.name} onChange={e => setCafe(form => ({ ...form, name: e.target.value }))} maxLength={60} placeholder="Café / Spot name" aria-label="Café or spot name" className={field} />
+        <input value={cafe.offer} onChange={e => setCafe(form => ({ ...form, offer: e.target.value }))} maxLength={120} placeholder="Tagline or student offer (optional)" aria-label="Tagline or student offer" className={field} />
+        <div className="space-y-2">
+          <p className="text-xs font-semibold">Location</p>
+          <form onSubmit={findCafePlace} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+            <input value={cafeQuery} onChange={e => setCafeQuery(e.target.value)} type="search" autoComplete="off" maxLength={120} placeholder="Search street, area or town" aria-label="Search café location" className={field} />
+            <Button type="submit" variant="outline" disabled={cafeQuery.trim().length < 2 || cafeSearch === "loading"}>{cafeSearch === "loading" ? "Finding…" : "Find"}</Button>
+          </form>
+          {cafeSearch === "error" && <p role="alert" className="text-xs text-muted-foreground">Search isn't reachable right now. Tap the spot on the map instead.</p>}
+          {cafeSearch === "done" && cafePlaces.length === 0 && <p role="status" className="text-xs text-muted-foreground">No place found. Try another spelling, or tap the spot on the map.</p>}
+          {cafePlaces.map(place => (
+            <button key={place.id} type="button" onClick={() => chooseCafePlace(place)} className="block w-full rounded-xl border border-glass-border px-3 py-2 text-left hover:bg-muted">
+              <span className="block truncate text-sm font-semibold">{place.name}</span>
+              {place.detail && <span className="block truncate text-xs text-muted-foreground">{place.detail}</span>}
+            </button>
+          ))}
+          <Button type="button" variant="outline" className="w-full" onClick={() => { setCafeOpen(false); setPlacing("spot"); }}><MapPin />Tap the spot on the map</Button>
+          <p role="status" className="text-xs text-muted-foreground">{cafe.at ? <>Pin location: <span className="font-semibold text-foreground">{spotWhere(cafe.label, cafe.at)}</span></> : "No location chosen yet."}</p>
+        </div>
+        {cafeError && <p role="alert" className="text-xs font-semibold text-destructive">{cafeError}</p>}
+        <Button className="bg-gradient-gold text-background" disabled={cafeSaving || !cafe.at || cafe.name.trim().length < 2} onClick={() => void saveCafe()}><Store />{cafeSaving ? "Saving…" : mySpot ? "Update preview pin" : "Place preview pin"}</Button>
+      </ActionDialog>
+      <ActionDialog title={shownCafe ? `☕ ${shownCafe.name}` : null} description={shownCafe ? (isSpotLive(shownCafe) ? "Sponsored café / spot" : "Preview · not visible to others until the $99/mo payment is made") : undefined} onClose={() => setCafeId(null)}>
+        {shownCafe && <>
+          {shownCafe.offer && <p className="rounded-xl border border-gold/50 px-3 py-2 text-sm font-semibold">{shownCafe.offer}</p>}
+          <p className="flex items-start gap-1.5 text-sm text-muted-foreground"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-gold" /><span className="min-w-0 break-words">{spotWhere(shownCafe.place_label, shownCafe)}</span></p>
+          <Button asChild className="bg-gradient-gold text-background"><a href={directionsUrl(shownCafe)} target="_blank" rel="noreferrer"><Navigation />Claim Offer / Directions</a></Button>
+          {shownCafe.owner_id === myId && <>
+            {!isSpotLive(shownCafe) && <Button className="bg-gradient-vyzun" onClick={() => { setCafeId(null); onPay(SPOT_PIN); }}>Activate for everyone · $99/mo</Button>}
+            <div className="grid grid-cols-2 gap-2"><Button variant="outline" onClick={() => { setCafeId(null); openCafe(); }}>Edit</Button><Button variant="outline" className="border-destructive/60 text-destructive" onClick={() => void removeCafe(shownCafe)}>Remove</Button></div>
+          </>}
+        </>}
       </ActionDialog>
       <ActionDialog title={notice ? "Campus Map" : null} description={notice ?? undefined} onClose={() => setNotice(null)} />
       <Button variant="outline" onClick={() => onPay({ title: "Drop a Ghost Vibe", price: "$0.10 – $0.99", description: "Choose a flower, flame, crown or crystal micro-drop. Placement requires verified payment and approximate-location consent." })} className="h-auto w-full border-magenta/50 py-3"><Ghost className="h-4 w-4 text-magenta" />Drop a Ghost Vibe</Button>

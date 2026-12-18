@@ -29,3 +29,9 @@
 - [x] USD-only Creator Dashboard with two-decimal amounts and safe treatment of historical currencies.
 - [x] Opaque Settings and child sheets without underlying page bleed-through.
 - [x] Reduce repeated Creator loading and Settings off-screen rendering; verify in both themes.
+
+# Vibe Map: clear labels, live suggestions, café pins (Dec 2026)
+- [x] Daylight street map in both themes; Street / Satellite / Hybrid switch.
+- [x] Live suggestions 350ms after typing, for places and @usernames; results fly in at zoom 16-18.
+- [x] Café / spot claim form, gold preview pin for its owner, info card with Claim Offer / Directions.
+- [ ] Café pins visible to everyone: waiting on payments being connected ($99/mo); until then only the owner sees their preview.

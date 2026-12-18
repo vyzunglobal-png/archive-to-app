@@ -949,10 +949,11 @@ body:has(.vz-modal-backdrop) nav[aria-label="Primary"] { display: none; }
 .vz-map .leaflet-control-attribution { border-radius: 999px 0 0 999px; background: color-mix(in oklab, var(--background) 85%, transparent); color: var(--muted-foreground); font-size: 9px; }
 .vz-map .leaflet-control-attribution a { color: inherit; }
 .vz-map-placing .leaflet-container { cursor: crosshair; }
-/* Street tiles are dimmed for Dark Neon; satellite photos keep their real colours. */
-html:not(.theme-light) .vz-map:not(.vz-map-sat) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(0.45) brightness(0.92) contrast(0.92); }
+/* Street tiles stay in daylight colours in both themes so every label is readable. */
 .vz-map .vz-pin { background: none; border: 0; }
 .vz-map .vz-pin:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 30%; }
 .vz-pin-glow { box-shadow: 0 0 0 2px var(--vz-gold), 0 0 18px 4px var(--vz-gold); animation: vz-pin-glow 2s ease-in-out infinite; }
 @keyframes vz-pin-glow { 50% { box-shadow: 0 0 0 2px var(--vz-gold), 0 0 28px 9px var(--vz-gold); } }
 @media (prefers-reduced-motion: reduce) { .vz-pin-glow { animation: none; } }
+.vz-map .vz-spot { pointer-events: none; }
+.vz-map .vz-spot > div > * { pointer-events: auto; cursor: pointer; }

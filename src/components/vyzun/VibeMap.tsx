@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_CENTER, DEFAULT_ZOOM, type CampusPin, type LatLng, type MapLayer } from "@/lib/campus-pins";
+import { DEFAULT_CENTER, DEFAULT_ZOOM, isSpotLive, type CampusPin, type LatLng, type MapLayer, type SponsoredSpot } from "@/lib/campus-pins";
 
 export type VibeMapHandle = {
   zoomIn: () => void;
@@ -13,19 +13,20 @@ export type VibeMapHandle = {
   markPlace: (place: (LatLng & { name: string }) | null) => void;
 };
 
-type Props = { pins: CampusPin[]; myId?: string | undefined; placing: boolean; layer: MapLayer; onPick: (spot: LatLng) => void; onSelect: (pin: CampusPin) => void };
+type Props = { pins: CampusPin[]; spots: SponsoredSpot[]; myId?: string | undefined; placing: boolean; layer: MapLayer; onPick: (spot: LatLng) => void; onSelect: (pin: CampusPin) => void; onSpot: (spot: SponsoredSpot) => void };
 
 /** The map zooms past the sharpest tiles each source has (`native`) by enlarging them, so villages and streets can be inspected closely. */
 const MAX_ZOOM = 21;
 const OSM = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
 const ESRI = 'Imagery © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a>, Maxar, Earthstar Geographics';
+// Rural imagery and its labels stop at zoom 18; deeper zoom enlarges them.
+const IMAGERY = { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: ESRI };
+const labels = (service: string) => ({ url: `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/${service}/MapServer/tile/{z}/{y}/{x}`, native: 18, attribution: "" });
 const LAYERS: Record<MapLayer, ReadonlyArray<{ url: string; native: number; attribution: string }>> = {
   street: [{ url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", native: 19, attribution: OSM }],
-  // Rural imagery stops at zoom 18; place names and roads are drawn over the photos.
-  satellite: [
-    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: ESRI },
-    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: "" },
-  ],
+  satellite: [IMAGERY],
+  // Hybrid draws road names, then place names, over the photos.
+  hybrid: [IMAGERY, labels("World_Transportation"), labels("World_Boundaries_and_Places")],
 };
 
 function calm() {
@@ -69,16 +70,31 @@ function placeElement(name: string) {
   return root;
 }
 
+/** Marker for a sponsored café / spot: a glowing gold badge with its name. */
+function spotElement(spot: SponsoredSpot) {
+  const root = document.createElement("div");
+  root.className = "flex w-40 flex-col items-center";
+  const face = document.createElement("span");
+  face.className = "vz-pin-glow grid h-11 w-11 place-items-center rounded-full border-2 border-gold bg-background text-xl";
+  face.textContent = "☕";
+  const label = document.createElement("span");
+  label.className = "mt-1.5 max-w-full truncate rounded-full border border-gold bg-background px-2 py-0.5 text-[10px] font-bold text-foreground";
+  label.textContent = isSpotLive(spot) ? spot.name : `${spot.name} · Preview`;
+  root.append(face, label);
+  return root;
+}
+
 const signature = (pin: CampusPin, mine: boolean) => [pin.lat, pin.lng, pin.emoji, pin.avatar_url, pin.glow, pin.pending, pin.username, pin.note, mine].join("|");
 
 /** Real zoomable world map. Pins are drawn imperatively so dragging and zooming never re-render React. */
-export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins, myId, placing, layer, onPick, onSelect }, ref) {
+export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins, spots, myId, placing, layer, onPick, onSelect, onSpot }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const lib = useRef<typeof Leaflet | null>(null);
   const map = useRef<Leaflet.Map | null>(null);
   const markers = useRef(new Map<string, { marker: Leaflet.Marker; sig: string }>());
-  const live = useRef({ pins, myId, placing, layer, onPick, onSelect });
-  live.current = { pins, myId, placing, layer, onPick, onSelect };
+  const spotMarkers = useRef(new Map<string, { marker: Leaflet.Marker; sig: string }>());
+  const live = useRef({ pins, spots, myId, placing, layer, onPick, onSelect, onSpot });
+  live.current = { pins, spots, myId, placing, layer, onPick, onSelect, onSpot };
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [tileTrouble, setTileTrouble] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -150,6 +166,32 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
     for (const [id, entry] of markers.current) if (!seen.has(id)) { entry.marker.remove(); markers.current.delete(id); }
   }
 
+  function syncSpots() {
+    const L = lib.current, m = map.current;
+    if (!L || !m) return;
+    const seen = new Set<string>();
+    for (const spot of live.current.spots) {
+      seen.add(spot.id);
+      const sig = [spot.lat, spot.lng, spot.name, isSpotLive(spot)].join("|");
+      const existing = spotMarkers.current.get(spot.id);
+      if (existing?.sig === sig) continue;
+      existing?.marker.remove();
+      const label = `Sponsored spot: ${spot.name}`;
+      const marker = L.marker([spot.lat, spot.lng], {
+        icon: L.divIcon({ html: spotElement(spot), className: "vz-pin vz-spot", iconSize: [160, 68], iconAnchor: [80, 22] }),
+        title: label, alt: label, keyboard: true, riseOnHover: true, zIndexOffset: 400,
+      });
+      marker.on("click", () => {
+        if (live.current.placing) return;
+        const current = live.current.spots.find(item => item.id === spot.id);
+        if (current) live.current.onSpot(current);
+      });
+      marker.addTo(m);
+      spotMarkers.current.set(spot.id, { marker, sig });
+    }
+    for (const [id, entry] of spotMarkers.current) if (!seen.has(id)) { entry.marker.remove(); spotMarkers.current.delete(id); }
+  }
+
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | undefined;
@@ -179,6 +221,7 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
         drawLayer();
         drawPlace();
         syncMarkers();
+        syncSpots();
         setStatus("ready");
       } catch {
         if (!cancelled) setStatus("error");
@@ -188,13 +231,14 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
       cancelled = true;
       observer?.disconnect();
       markers.current.clear();
+      spotMarkers.current.clear();
       try { map.current?.remove(); } catch { /* already gone */ }
       map.current = null; tiles.current = []; place.current.marker = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
-  useEffect(() => { syncMarkers(); });
+  useEffect(() => { syncMarkers(); syncSpots(); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { drawLayer(); }, [layer]);
 
@@ -216,7 +260,7 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
   return (
     <>
       {/* Leaflet owns the inner element's classes, so the changing ones sit on this wrapper. */}
-      <div className={`vz-map absolute inset-0 z-0 ${placing ? "vz-map-placing" : ""} ${layer === "satellite" ? "vz-map-sat" : ""}`}>
+      <div className={`vz-map absolute inset-0 z-0 ${placing ? "vz-map-placing" : ""}`}>
         <div ref={box} className="absolute inset-0" role="application" aria-label="Vibe Map" />
       </div>
       {status === "loading" && <p role="status" className="pointer-events-none absolute inset-0 z-[1] grid place-items-center bg-background text-sm text-muted-foreground">Loading map…</p>}

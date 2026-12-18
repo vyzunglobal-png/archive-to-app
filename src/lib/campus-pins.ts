@@ -12,7 +12,9 @@ export type LatLng = { lat: number; lng: number };
 /** `kind` is a readable type ("Village", "School"); `zoom` is how close to fly in; `bounds` is set only for whole regions and countries. */
 export type PlaceResult = { id: string; name: string; detail: string; kind: string; lat: number; lng: number; zoom: number; bounds?: [[number, number], [number, number]] };
 export type PlaceSearch = { places: PlaceResult[]; note?: string };
-export type MapLayer = "street" | "satellite";
+export type MapLayer = "street" | "satellite" | "hybrid";
+/** A café or local spot pin. Only "active" spots inside their paid period are shown to everyone; a "preview" is visible to its owner alone. */
+export type SponsoredSpot = { id: string; owner_id: string; name: string; offer: string; place_label: string; lat: number; lng: number; status: string; active_until: string | null };
 
 export const PIN_EMOJIS = ["📍", "✨", "🔥", "💜", "👀", "🎧", "📚", "☕", "🏀", "🎉"] as const;
 export const campusPinsKey = ["campus-pins"] as const;
@@ -22,7 +24,8 @@ export const DEFAULT_ZOOM = 16;
 /** Paid hint unlock tiers, in US cents. */
 export const HINT_TIERS = [10, 25, 50, 99] as const;
 export const NEAR_ME_KM = 25;
-export const SEARCH_DEBOUNCE_MS = 600;
+export const SEARCH_DEBOUNCE_MS = 350;
+export const sponsoredSpotsKey = ["sponsored-spots"] as const;
 const PIN_FIELDS = "id,user_id,emoji,note,lat,lng,expires_at,hint_price_cents,glow";
 
 export function formatHintPrice(cents: number) {
@@ -77,11 +80,11 @@ const WIDE_AREAS = new Set(["continent", "country", "state", "region", "province
 const TOWN_AREAS = new Set(["city", "town", "municipality", "district", "borough", "administrative", "city_district", "postcode"]);
 const SMALL_AREAS = new Set(["village", "hamlet", "suburb", "neighbourhood", "quarter", "locality", "isolated_dwelling", "residential", "farm", "island"]);
 
-/** How far to zoom in on a found place: 15 for towns and cities, 16 for villages, 17 for a single school or building. */
+/** How far to zoom in on a found place: 16 for towns and cities, 17 for villages, 18 for a single street, school or building. */
 export function placeZoom(kind: string): number | null {
   if (WIDE_AREAS.has(kind)) return null;
-  if (TOWN_AREAS.has(kind)) return 15;
-  return SMALL_AREAS.has(kind) ? 16 : 17;
+  if (TOWN_AREAS.has(kind)) return 16;
+  return SMALL_AREAS.has(kind) ? 17 : 18;
 }
 
 const HINDI_CONSONANTS: Record<string, string> = Object.fromEntries(Object.entries({ क: "k", ख: "kh", ग: "g", घ: "gh", ङ: "n", च: "ch", छ: "chh", ज: "j", झ: "jh", ञ: "n", ट: "t", ठ: "th", ड: "d", ढ: "dh", ण: "n", त: "t", थ: "th", द: "d", ध: "dh", न: "n", प: "p", फ: "ph", ब: "b", भ: "bh", म: "m", य: "y", र: "r", ल: "l", व: "v", श: "sh", ष: "sh", स: "s", ह: "h", क़: "q", ख़: "kh", ग़: "g", ज़: "z", ड़: "r", ढ़: "rh", फ़: "f" }).map(([letter, latin]) => [letter.normalize("NFD"), latin]));
@@ -302,4 +305,34 @@ export function useCampusPins() {
     return () => clearTimeout(timer);
   }, [pins.data, cache]);
   return pins;
+}
+
+/** A sponsored spot is public only while it is active and inside its paid period. */
+export function isSpotLive(spot: Pick<SponsoredSpot, "status" | "active_until">, now = Date.now()) {
+  return spot.status === "active" && !!spot.active_until && Date.parse(spot.active_until) > now;
+}
+
+export function directionsUrl(at: LatLng) {
+  return `https://www.google.com/maps/dir/?api=1&destination=${at.lat},${at.lng}`;
+}
+
+/** Usernames starting with the typed letters, for the search dropdown. */
+export async function suggestUsernames(prefix: string): Promise<string[]> {
+  const clean = prefix.replace(/[%_]/g, "");
+  if (clean.length < 2) return [];
+  const { data } = await supabase.from("profiles").select("username").ilike("username", `${clean}%`).order("username").limit(5);
+  return (data ?? []).flatMap(row => (row.username ? [row.username] : []));
+}
+
+/** Sponsored café / spot pins this person may see: live ones, plus their own preview. */
+export function useSponsoredSpots(myId?: string) {
+  return useQuery({
+    queryKey: [...sponsoredSpotsKey, myId ?? null],
+    staleTime: 60_000,
+    queryFn: async (): Promise<SponsoredSpot[]> => {
+      const { data, error } = await supabase.from("sponsored_spots").select("id,owner_id,name,offer,place_label,lat,lng,status,active_until").order("created_at", { ascending: false }).limit(200);
+      if (error) throw error;
+      return (data ?? []).map(row => ({ ...row, lat: Number(row.lat), lng: Number(row.lng) }));
+    },
+  });
 }

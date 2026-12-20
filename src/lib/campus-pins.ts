@@ -9,8 +9,12 @@ export type CampusPin = {
 };
 export type MapFilter = "all" | "friends" | "near";
 export type LatLng = { lat: number; lng: number };
-/** `kind` is a readable type ("Village", "School"); `zoom` is how close to fly in; `bounds` is set only for whole regions and countries. */
-export type PlaceResult = { id: string; name: string; detail: string; kind: string; lat: number; lng: number; zoom: number; bounds?: [[number, number], [number, number]] };
+/** Every kind of place the search returns, normalized so each is framed and labelled the same way anywhere in the world. */
+export type PlaceType = "country" | "region" | "district" | "subdistrict" | "city" | "town" | "village" | "hamlet" | "neighbourhood" | "university" | "college" | "school" | "landmark" | "street" | "place";
+/** South-west and north-east corners. */
+export type Bounds = [[number, number], [number, number]];
+/** `kind` is the readable label ("Village", "School"); `lat`/`lng` is the place's own point; `area` is true when `bounds` is its real outline rather than its usual size around that point. */
+export type PlaceResult = { id: string; name: string; detail: string; kind: string; type: PlaceType; lat: number; lng: number; bounds: Bounds; area: boolean };
 export type PlaceSearch = { places: PlaceResult[]; note?: string };
 export type MapLayer = "street" | "satellite" | "hybrid";
 /** A café or local spot pin. Only "active" spots inside their paid period are shown to everyone; a "preview" is visible to its owner alone. */
@@ -18,9 +22,8 @@ export type SponsoredSpot = { id: string; owner_id: string; name: string; offer:
 
 export const PIN_EMOJIS = ["📍", "✨", "🔥", "💜", "👀", "🎧", "📚", "☕", "🏀", "🎉"] as const;
 export const campusPinsKey = ["campus-pins"] as const;
-/** Default view: UCLA campus. */
-export const DEFAULT_CENTER: LatLng = { lat: 34.0689, lng: -118.4452 };
-export const DEFAULT_ZOOM = 16;
+/** Opening view: the whole world. No campus or region is built in. */
+export const WORLD_VIEW = { lat: 20, lng: 0, zoom: 2 } as const;
 /** Paid hint unlock tiers, in US cents. */
 export const HINT_TIERS = [10, 25, 50, 99] as const;
 export const NEAR_ME_KM = 25;
@@ -76,15 +79,50 @@ const PLACE_KINDS: Record<string, string> = {
   hospital: "hospital", aspatal: "hospital", clinic: "clinic", bank: "bank", cafe: "cafe", restaurant: "restaurant", hotel: "hotel", library: "library", pharmacy: "pharmacy",
 };
 const FILLER_WORDS = new Set(["in", "near", "at", "the", "of", "primary", "public", "govt", "government", "me"]);
-const WIDE_AREAS = new Set(["continent", "country", "state", "region", "province", "state_district", "county"]);
-const TOWN_AREAS = new Set(["city", "town", "municipality", "district", "borough", "administrative", "city_district", "postcode"]);
-const SMALL_AREAS = new Set(["village", "hamlet", "suburb", "neighbourhood", "quarter", "locality", "isolated_dwelling", "residential", "farm", "island"]);
+const TYPE_OF: Record<string, PlaceType> = {
+  continent: "country", country: "country", state: "region", region: "region", province: "region",
+  state_district: "district", county: "district", district: "district",
+  subdistrict: "subdistrict", tehsil: "subdistrict", block: "subdistrict", city_district: "subdistrict",
+  city: "city", town: "town", municipality: "town", borough: "town", village: "village",
+  hamlet: "hamlet", isolated_dwelling: "hamlet", locality: "hamlet", farm: "hamlet",
+  suburb: "neighbourhood", neighbourhood: "neighbourhood", quarter: "neighbourhood", residential: "neighbourhood",
+  university: "university", college: "college", school: "school", kindergarten: "school",
+};
 
-/** How far to zoom in on a found place: 16 for towns and cities, 17 for villages, 18 for a single street, school or building. */
-export function placeZoom(kind: string): number | null {
-  if (WIDE_AREAS.has(kind)) return null;
-  if (TOWN_AREAS.has(kind)) return 16;
-  return SMALL_AREAS.has(kind) ? 17 : 18;
+/** Normalizes OpenStreetMap's own category and kind into one PlaceType. */
+export function placeType(category: string, kind: string): PlaceType {
+  if (category === "highway") return "street";
+  const known = TYPE_OF[kind];
+  if (known) return known;
+  return !category || category === "place" || category === "boundary" ? "place" : "landmark";
+}
+
+/** For each type: the widest and closest zoom it may be framed at, the zoom used when only its point is known, and its usual size in km. */
+export const PLACE_FRAMES: Record<PlaceType, { min: number; max: number; point: number; km: number }> = {
+  country: { min: 3, max: 7, point: 5, km: 1500 }, region: { min: 5, max: 9, point: 7, km: 300 },
+  district: { min: 8, max: 11, point: 10, km: 60 }, subdistrict: { min: 10, max: 13, point: 12, km: 15 },
+  city: { min: 11, max: 14, point: 13, km: 10 }, town: { min: 14, max: 16, point: 14, km: 4 },
+  village: { min: 14, max: 16, point: 15, km: 2 }, hamlet: { min: 14, max: 16, point: 16, km: 1 }, neighbourhood: { min: 14, max: 16, point: 15, km: 1.5 },
+  university: { min: 15, max: 17, point: 16, km: 0.8 }, college: { min: 15, max: 17, point: 16, km: 0.5 }, school: { min: 15, max: 17, point: 17, km: 0.3 },
+  landmark: { min: 16, max: 18, point: 17, km: 0.2 }, street: { min: 16, max: 18, point: 17, km: 0.3 }, place: { min: 14, max: 17, point: 16, km: 1 },
+};
+
+/** A box of the given size centred on a point. */
+export function boundsAround(at: LatLng, km: number): Bounds {
+  const dLat = km / 2 / 111, dLng = km / 2 / (111 * Math.max(0.05, Math.cos((at.lat * Math.PI) / 180)));
+  return [[at.lat - dLat, at.lng - dLng], [at.lat + dLat, at.lng + dLng]];
+}
+
+/** Where the camera goes for a found place. `fitZoom` is the zoom at which its outline fills the map; a place known only as a point uses its type's usual zoom. */
+export function framePlace(place: Pick<PlaceResult, "type" | "lat" | "lng" | "bounds" | "area">, fitZoom: number): LatLng & { zoom: number } {
+  const frame = PLACE_FRAMES[place.type];
+  if (!place.area || !Number.isFinite(fitZoom)) return { lat: place.lat, lng: place.lng, zoom: frame.point };
+  const fit = Math.floor(fitZoom);
+  const zoom = Math.min(frame.max, Math.max(frame.min, fit));
+  // An outline that fits is shown whole; one too big for its widest allowed zoom is centred on the place's own point instead.
+  if (fit < frame.min) return { lat: place.lat, lng: place.lng, zoom };
+  const [[s, w], [n, e]] = place.bounds;
+  return { lat: (s + n) / 2, lng: (w + e) / 2, zoom };
 }
 
 const HINDI_CONSONANTS: Record<string, string> = Object.fromEntries(Object.entries({ क: "k", ख: "kh", ग: "g", घ: "gh", ङ: "n", च: "ch", छ: "chh", ज: "j", झ: "jh", ञ: "n", ट: "t", ठ: "th", ड: "d", ढ: "dh", ण: "n", त: "t", थ: "th", द: "d", ध: "dh", न: "n", प: "p", फ: "ph", ब: "b", भ: "bh", म: "m", य: "y", र: "r", ल: "l", व: "v", श: "sh", ष: "sh", स: "s", ह: "h", क़: "q", ख़: "kh", ग़: "g", ज़: "z", ड़: "r", ढ़: "rh", फ़: "f" }).map(([letter, latin]) => [letter.normalize("NFD"), latin]));
@@ -138,12 +176,28 @@ const kindLabel = (kind: string) => kind.replace(/_/g, " ").replace(/^./, c => c
 
 type Found = PlaceResult & { haystack: string };
 
-function makePlace(id: string, name: string, detail: string, kind: string, lat: number, lng: number, box: number[] | undefined, haystack: string): Found {
-  const zoom = placeZoom(kind);
-  const place: Found = { id, name, detail, kind: kindLabel(kind), lat, lng, zoom: zoom ?? 8, haystack };
+/** `box` is [south, west, north, east] and is passed only when it is the place's real outline. */
+function makePlace(id: string, name: string, detail: string, category: string, kind: string, lat: number, lng: number, box: number[] | undefined, haystack: string): Found {
+  const type = placeType(category, kind);
   const [s, w, n, e] = box ?? [];
-  if (zoom === null && s !== undefined && w !== undefined && n !== undefined && e !== undefined && [s, w, n, e].every(Number.isFinite)) place.bounds = [[s, w], [n, e]];
-  return place;
+  const area = s !== undefined && w !== undefined && n !== undefined && e !== undefined && [s, w, n, e].every(Number.isFinite) && n > s && e > w;
+  const label = kindLabel(kind in TYPE_OF || type === "landmark" || type === "street" ? kind : type);
+  return { id, name, detail, kind: label, type, lat, lng, bounds: area ? [[s, w], [n, e]] : boundsAround({ lat, lng }, PLACE_FRAMES[type].km), area, haystack: `${haystack} ${kind}` };
+}
+
+const SETTLEMENTS = new Set<PlaceType>(["city", "town", "village", "hamlet", "neighbourhood"]);
+const ADMIN_AREAS = new Set<PlaceType>(["region", "district", "subdistrict"]);
+/** Order for results that match equally well: named places first, then single buildings, then roads, so a village search never lands on a highway. */
+function byRelevance(query: string) {
+  const tier = (place: Found) => (place.type === "street" ? 2 : place.type === "landmark" ? 1 : 0);
+  return (x: Found, y: Found) => {
+    const words = matchCount(query, y) - matchCount(query, x);
+    if (words) return words;
+    if (tier(x) !== tier(y)) return tier(x) - tier(y);
+    // "Moradabad" the city comes before the district of the same name.
+    if (x.name.toLowerCase() === y.name.toLowerCase()) return Number(ADMIN_AREAS.has(x.type) && SETTLEMENTS.has(y.type)) - Number(ADMIN_AREAS.has(y.type) && SETTLEMENTS.has(x.type));
+    return 0;
+  };
 }
 
 /** OpenStreetMap Nominatim, unfiltered: villages, hamlets, schools and landmarks all come back. `around` limits it to a small area. */
@@ -152,7 +206,7 @@ async function nominatim(query: string, signal?: AbortSignal, around?: LatLng): 
   const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&namedetails=1&q=${encodeURIComponent(query)}${area}`;
   const res = await fetch(url, { ...(signal ? { signal } : {}), headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error("place_search_failed");
-  const rows = (await res.json()) as Array<{ place_id?: number; display_name?: string; name?: string; lat?: string; lon?: string; boundingbox?: string[]; category?: string; type?: string; addresstype?: string; namedetails?: Record<string, string> | null }>;
+  const rows = (await res.json()) as Array<{ place_id?: number; display_name?: string; name?: string; lat?: string; lon?: string; boundingbox?: string[]; osm_type?: string; category?: string; type?: string; addresstype?: string; namedetails?: Record<string, string> | null }>;
   const places: Found[] = [];
   for (const row of Array.isArray(rows) ? rows : []) {
     const lat = Number(row.lat), lng = Number(row.lon);
@@ -160,8 +214,9 @@ async function nominatim(query: string, signal?: AbortSignal, around?: LatLng): 
     const full = row.display_name ?? "";
     const kind = (row.category === "boundary" || row.category === "place" ? row.addresstype : row.type) || row.type || "place";
     const [s, n, w, e] = (row.boundingbox ?? []).map(Number);
-    const box = s !== undefined && n !== undefined && w !== undefined && e !== undefined ? [s, w, n, e] : undefined;
-    places.push(makePlace(`n${row.place_id ?? `${lat},${lng}`}`, row.name || full.split(",")[0] || "Unnamed place", full.split(",").slice(1).join(",").trim(), kind, lat, lng, box, `${full} ${Object.values(row.namedetails ?? {}).join(" ")}`));
+    // A single point has no outline; the box sent with it is only a guess at its size.
+    const box = row.osm_type !== "node" && s !== undefined && n !== undefined && w !== undefined && e !== undefined ? [s, w, n, e] : undefined;
+    places.push(makePlace(`n${row.place_id ?? `${lat},${lng}`}`, row.name || full.split(",")[0] || "Unnamed place", full.split(",").slice(1).join(",").trim(), row.category ?? "", kind, lat, lng, box, `${full} ${Object.values(row.namedetails ?? {}).join(" ")}`));
   }
   return places;
 }
@@ -182,25 +237,23 @@ async function photon(query: string, signal?: AbortSignal): Promise<Found[]> {
     const [w, n, e, s] = Array.isArray(props["extent"]) ? (props["extent"] as number[]) : [];
     const box = w !== undefined && n !== undefined && e !== undefined && s !== undefined ? [s, w, n, e] : undefined;
     const name = text("name") || detail || "Unnamed place";
-    places.push(makePlace(`p${String(props["osm_id"] ?? `${lat},${lng}`)}`, name, detail, kind, lat, lng, box, `${name} ${detail}`));
+    places.push(makePlace(`p${String(props["osm_id"] ?? `${lat},${lng}`)}`, name, detail, text("osm_key"), kind, lat, lng, box, `${name} ${detail}`));
   }
   return places;
 }
 
-/** Runs both engines over each spelling until one returns a real match; otherwise keeps the engines' best guesses. */
+/** Asks both engines together for each spelling until one spelling returns a real match; otherwise keeps the engines' best guesses. */
 async function lookUp(spellings: string[], signal?: AbortSignal): Promise<{ places: Found[]; reached: boolean }> {
   const guesses: Found[] = [];
   let reached = false;
   for (const spelling of spellings) {
-    for (const engine of [nominatim, photon]) {
-      const found = await engine(spelling, signal).catch((error: unknown) => { if (signal?.aborted) throw error; return null; });
-      if (!found) continue;
-      reached = true;
-      // Results carrying more of the searched words come first; none are thrown away for being small or obscure.
-      const real = found.filter(place => matchesQuery(spelling, place)).sort((x, y) => matchCount(spelling, y) - matchCount(spelling, x));
-      if (real.length) return { places: real, reached };
-      guesses.push(...found);
-    }
+    const answers = await Promise.all([nominatim, photon].map(engine => engine(spelling, signal).catch((error: unknown) => { if (signal?.aborted) throw error; return null; })));
+    const found = answers.flatMap(answer => answer ?? []);
+    if (answers.some(answer => answer !== null)) reached = true;
+    // Results carrying more of the searched words come first; none are thrown away for being small or obscure.
+    const real = found.filter(place => matchesQuery(spelling, place)).sort(byRelevance(spelling));
+    if (real.length) return { places: real, reached };
+    guesses.push(...found);
   }
   return { places: guesses, reached };
 }

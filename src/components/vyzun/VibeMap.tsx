@@ -2,13 +2,15 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_CENTER, DEFAULT_ZOOM, isSpotLive, type CampusPin, type LatLng, type MapLayer, type SponsoredSpot } from "@/lib/campus-pins";
+import { WORLD_VIEW, framePlace, isSpotLive, type CampusPin, type LatLng, type MapLayer, type PlaceResult, type SponsoredSpot } from "@/lib/campus-pins";
 
 export type VibeMapHandle = {
   zoomIn: () => void;
   zoomOut: () => void;
+  /** Returns to the last searched place, or to the whole world when nothing has been searched. */
   reset: () => void;
-  flyTo: (target: LatLng & { zoom?: number; bounds?: [[number, number], [number, number]] }) => void;
+  /** A found place is framed by its type and outline; a bare point flies to the given zoom. */
+  flyTo: (target: PlaceResult | (LatLng & { zoom: number })) => void;
   /** Shows a marker on a searched place (not a user pin), or clears it with null. */
   markPlace: (place: (LatLng & { name: string }) | null) => void;
 };
@@ -19,15 +21,33 @@ type Props = { pins: CampusPin[]; spots: SponsoredSpot[]; myId?: string | undefi
 const MAX_ZOOM = 21;
 const OSM = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors';
 const ESRI = 'Imagery © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a>, Maxar, Earthstar Geographics';
-// Rural imagery and its labels stop at zoom 18; deeper zoom enlarges them.
+const NAMES = '<a href="https://openfreemap.org" target="_blank" rel="noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>';
+// Sharp photos stop at zoom 18 in many rural areas (deeper tiles are blank placeholders), so every region enlarges from 18 the same way.
 const IMAGERY = { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", native: 18, attribution: ESRI };
-const labels = (service: string) => ({ url: `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/${service}/MapServer/tile/{z}/{y}/{x}`, native: 18, attribution: "" });
-const LAYERS: Record<MapLayer, ReadonlyArray<{ url: string; native: number; attribution: string }>> = {
-  street: [{ url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", native: 19, attribution: OSM }],
-  satellite: [IMAGERY],
-  // Hybrid draws road names, then place names, over the photos.
-  hybrid: [IMAGERY, labels("World_Transportation"), labels("World_Boundaries_and_Places")],
+/** `names` adds road, place and school names drawn from OpenStreetMap, the same data the street map shows, so Hybrid is labelled everywhere Street is. */
+const LAYERS: Record<MapLayer, { title: string; tiles: ReadonlyArray<{ url: string; native: number; attribution: string }>; names: boolean }> = {
+  street: { title: "Street map", tiles: [{ url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", native: 19, attribution: OSM }], names: false },
+  satellite: { title: "Satellite photos", tiles: [IMAGERY], names: false },
+  hybrid: { title: "Satellite photos", tiles: [IMAGERY], names: true },
 };
+const NAMES_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const TILE_RETRIES = 2;
+
+type StyleLayer = { id: string; type: string; source?: string; "source-layer"?: string; paint?: Record<string, unknown>; [key: string]: unknown };
+/** Keeps only the written labels, icons and borders of the street style, adds faint road lines, and gives every label a white outline so it reads over photos. */
+async function namesStyle(signal: AbortSignal) {
+  const res = await fetch(NAMES_STYLE, { signal });
+  if (!res.ok) throw new Error("names_style_failed");
+  const style = (await res.json()) as { glyphs?: string; sprite?: unknown; sources?: Record<string, { type?: string }>; layers?: StyleLayer[] };
+  const source = Object.entries(style.sources ?? {}).find(([, value]) => value.type === "vector");
+  if (!source || !style.glyphs) throw new Error("names_style_failed");
+  const kept = (style.layers ?? []).filter(layer => layer.source === source[0] && (layer.type === "symbol" || (layer.type === "line" && layer["source-layer"] === "boundary")));
+  const layers: StyleLayer[] = [
+    { id: "vz-roads", type: "line", source: source[0], "source-layer": "transportation", minzoom: 8, filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service"], true, false], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#ffffff", "line-opacity": 0.45, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 14, 1.6, 18, 5] } },
+    ...kept.map(layer => (layer.type === "symbol" ? { ...layer, paint: { ...layer.paint, "text-color": "#111827", "text-halo-color": "#ffffff", "text-halo-width": 2, "text-halo-blur": 0 } } : { ...layer, paint: { ...layer.paint, "line-color": "#ffffff" } })),
+  ];
+  return { version: 8 as const, glyphs: style.glyphs, ...(style.sprite ? { sprite: style.sprite } : {}), sources: { [source[0]]: source[1] }, layers };
+}
 
 function calm() {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -96,7 +116,12 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
   const live = useRef({ pins, spots, myId, placing, layer, onPick, onSelect, onSpot });
   live.current = { pins, spots, myId, placing, layer, onPick, onSelect, onSpot };
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [tileTrouble, setTileTrouble] = useState(false);
+  // Which part failed to load, named to the person instead of being hidden.
+  const [trouble, setTrouble] = useState<"images" | "names" | null>(null);
+  const busy = useRef<HTMLParagraphElement>(null);
+  const loading = useRef(new Set<string>());
+  const names = useRef<{ layer: Leaflet.Layer | null; run: AbortController | null }>({ layer: null, run: null });
+  const home = useRef<(LatLng & { zoom: number }) | null>(null);
   const [attempt, setAttempt] = useState(0);
   const tiles = useRef<Leaflet.TileLayer[]>([]);
   const place = useRef<{ target: (LatLng & { name: string }) | null; marker: Leaflet.Marker | null }>({ target: null, marker: null });
@@ -110,20 +135,69 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
     m.setZoom(wanted.current);
   }
 
+  /** The "Loading…" chip is switched directly on the element, so panning (which loads tiles) never re-renders React. */
+  function setLoading(key: string, on: boolean) {
+    if (on) loading.current.add(key); else loading.current.delete(key);
+    if (busy.current) busy.current.hidden = loading.current.size === 0;
+  }
+
   function drawLayer() {
     const L = lib.current, m = map.current;
     if (!L || !m) return;
     for (const old of tiles.current) old.remove();
+    names.current.run?.abort();
+    names.current.layer?.remove();
+    names.current = { layer: null, run: null };
+    loading.current.clear();
+    setLoading("", false);
+    const view = LAYERS[live.current.layer];
     let loaded = 0, failed = 0;
-    tiles.current = LAYERS[live.current.layer].map((source, index) => {
+    const tries = new WeakMap<object, number>();
+    tiles.current = view.tiles.map((source, index) => {
       const tile = L.tileLayer(source.url, { maxZoom: MAX_ZOOM, maxNativeZoom: source.native, attribution: source.attribution, crossOrigin: true, zIndex: index + 1 });
-      if (index === 0) {
-        tile.on("tileload", () => { loaded += 1; failed = 0; setTileTrouble(false); });
-        tile.on("tileerror", () => { failed += 1; if (failed >= 4 || loaded === 0) setTileTrouble(true); });
-      }
+      tile.on("loading", () => setLoading(`tiles${index}`, true));
+      tile.on("load", () => setLoading(`tiles${index}`, false));
+      tile.on("tileload", () => { loaded += 1; failed = 0; setTrouble(now => (now === "images" ? null : now)); });
+      tile.on("tileerror", (event: Leaflet.TileErrorEvent) => {
+        // A failed image is asked for again twice before it counts as a failure.
+        const img = event.tile, count = tries.get(img) ?? 0;
+        if (count < TILE_RETRIES && img.src) {
+          tries.set(img, count + 1);
+          const src = img.src;
+          setTimeout(() => { if (tiles.current.includes(tile)) img.src = src; }, 700 * (count + 1));
+          return;
+        }
+        failed += 1;
+        if (failed >= 4 || loaded === 0) setTrouble("images");
+      });
       return tile.addTo(m);
     });
-    setTileTrouble(false);
+    setTrouble(null);
+    if (view.names) void drawNames();
+  }
+
+  async function drawNames() {
+    const L = lib.current, m = map.current;
+    if (!L || !m) return;
+    const run = new AbortController();
+    names.current.run = run;
+    setLoading("names", true);
+    try {
+      const [gl, plugin, worker, style] = await Promise.all([import("maplibre-gl"), import("@maplibre/maplibre-gl-leaflet"), import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"), namesStyle(run.signal), import("maplibre-gl/dist/maplibre-gl.css")]);
+      if (run.signal.aborted || map.current !== m) return;
+      gl.setWorkerUrl(worker.default);
+      const layer = plugin.maplibreGL({ style: style as never, pane: "vz-names", interactive: false, attributionControl: { customAttribution: NAMES } });
+      names.current.layer = layer;
+      layer.addTo(m);
+      const drawn = layer.getMaplibreMap();
+      drawn.on("idle", () => setLoading("names", false));
+      drawn.on("dataloading", () => setLoading("names", true));
+      drawn.on("error", () => { if (names.current.layer === layer) { setLoading("names", false); setTrouble("names"); } });
+    } catch {
+      if (run.signal.aborted) return;
+      setLoading("names", false);
+      setTrouble("names");
+    }
   }
 
   function drawPlace() {
@@ -196,15 +270,18 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
     let cancelled = false;
     let observer: ResizeObserver | undefined;
     setStatus("loading");
-    setTileTrouble(false);
+    setTrouble(null);
     void (async () => {
       try {
         const mod = await import("leaflet");
         const L = (mod as { default?: typeof Leaflet }).default ?? mod;
         const el = box.current;
         if (cancelled || !el) return;
-        const m = L.map(el, { center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], zoom: DEFAULT_ZOOM, minZoom: 2, maxZoom: MAX_ZOOM, zoomControl: false, worldCopyJump: true });
+        const m = L.map(el, { center: [WORLD_VIEW.lat, WORLD_VIEW.lng], zoom: WORLD_VIEW.zoom, minZoom: 2, maxZoom: MAX_ZOOM, zoomControl: false, worldCopyJump: true });
         m.attributionControl.setPrefix(false);
+        // Names sit above the photos and below every pin, and never catch taps.
+        const pane = m.createPane("vz-names");
+        pane.style.zIndex = "250"; pane.style.pointerEvents = "none";
         m.on("click", (e: Leaflet.LeafletMouseEvent) => { if (live.current.placing) live.current.onPick({ lat: e.latlng.lat, lng: e.latlng.lng }); });
         m.on("zoomend", () => {
           const goal = wanted.current;
@@ -230,6 +307,9 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
     return () => {
       cancelled = true;
       observer?.disconnect();
+      names.current.run?.abort();
+      try { names.current.layer?.remove(); } catch { /* already gone */ }
+      names.current = { layer: null, run: null };
       markers.current.clear();
       spotMarkers.current.clear();
       try { map.current?.remove(); } catch { /* already gone */ }
@@ -245,16 +325,23 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
   useImperativeHandle(ref, () => ({
     zoomIn: () => stepZoom(1),
     zoomOut: () => stepZoom(-1),
-    reset: () => { wanted.current = null; map.current?.flyTo([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM, { animate: !calm(), duration: 1 }); },
-    flyTo: (target) => {
-      const m = map.current;
-      if (!m) return;
+    reset: () => {
+      const view = home.current ?? WORLD_VIEW;
       wanted.current = null;
-      const options = { animate: !calm(), duration: 1.4 };
-      if (target.bounds) m.flyToBounds(target.bounds, { ...options, maxZoom: 12, padding: [24, 24] });
-      else m.flyTo([target.lat, target.lng], target.zoom ?? 16, options);
+      map.current?.flyTo([view.lat, view.lng], view.zoom, { animate: !calm(), duration: 1 });
     },
-    markPlace: (target) => { place.current.target = target; drawPlace(); },
+    flyTo: (target) => {
+      const m = map.current, L = lib.current;
+      if (!m || !L) return;
+      wanted.current = null;
+      let view: LatLng & { zoom: number } = { lat: target.lat, lng: target.lng, zoom: "zoom" in target ? target.zoom : 16 };
+      if ("type" in target) {
+        view = framePlace(target, m.getBoundsZoom(target.bounds, false, L.point(24, 24)));
+        home.current = view;
+      }
+      m.flyTo([view.lat, view.lng], view.zoom, { animate: !calm(), duration: 1.4 });
+    },
+    markPlace: (target) => { place.current.target = target; if (!target) home.current = null; drawPlace(); },
   }), []);
 
   return (
@@ -271,10 +358,11 @@ export const VibeMap = forwardRef<VibeMapHandle, Props>(function VibeMap({ pins,
           <Button variant="outline" onClick={() => setAttempt(a => a + 1)}>Try again</Button>
         </div>
       )}
-      {status === "ready" && tileTrouble && (
-        <p role="status" className="absolute inset-x-6 top-1/2 z-[2] -translate-y-1/2 rounded-xl border border-glass-border bg-background px-3 py-2 text-center text-xs font-semibold">
-          Map images are slow to load right now. Pins still work.{" "}
-          <button className="text-cyan underline" onClick={() => { setTileTrouble(false); for (const tile of tiles.current) tile.redraw(); }}>Retry</button>
+      <p ref={busy} hidden role="status" className="pointer-events-none absolute bottom-16 right-3 z-[2] rounded-full bg-background px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">Loading map…</p>
+      {status === "ready" && trouble && (
+        <p role="alert" className="absolute inset-x-6 top-1/2 z-[2] -translate-y-1/2 rounded-xl border border-glass-border bg-background px-3 py-2 text-center text-xs font-semibold text-foreground">
+          {trouble === "names" ? "Road and place names couldn't load over the satellite photos." : `${LAYERS[layer].title} ${layer === "street" ? "isn't" : "aren't"} loading right now.`} Pins still work.{" "}
+          <button className="text-cyan underline" onClick={() => drawLayer()}>Retry</button>
         </p>
       )}
     </>

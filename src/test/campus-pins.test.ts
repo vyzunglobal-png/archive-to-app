@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { SEARCH_DEBOUNCE_MS, isSpotLive, DEFAULT_CENTER, HINT_TIERS, placeZoom, romanizeHindi, filterPins, formatHintPrice, liveCampusPins, normalizePinLocation, parseMapSearch, type CampusPin } from "@/lib/campus-pins";
+import { SEARCH_DEBOUNCE_MS, isSpotLive, WORLD_VIEW, PLACE_FRAMES, framePlace, placeType, boundsAround, HINT_TIERS, romanizeHindi, filterPins, formatHintPrice, liveCampusPins, normalizePinLocation, parseMapSearch, type CampusPin } from "@/lib/campus-pins";
 
-const pin = (id: string, user_id: string, lat = DEFAULT_CENTER.lat, lng = DEFAULT_CENTER.lng): CampusPin => ({ id, user_id, emoji: "pin", note: "", lat, lng, expires_at: "2026-12-02T12:00:01Z" });
+const pin = (id: string, user_id: string, lat = 34.0689, lng = -118.4452): CampusPin => ({ id, user_id, emoji: "pin", note: "", lat, lng, expires_at: "2026-12-02T12:00:01Z" });
 
 describe("vibe map pins", () => {
   it("removes expired pins immediately instead of waiting for a refresh", () => {
     const now = Date.parse("2026-12-02T12:00:00Z");
     expect(liveCampusPins([{ ...pin("old", "u"), expires_at: "2026-12-02T12:00:00Z" }, pin("live", "u")], now).map(p => p.id)).toEqual(["live"]);
   });
-  it("opens on UCLA", () => {
-    expect(DEFAULT_CENTER).toEqual({ lat: 34.0689, lng: -118.4452 });
+  it("opens on the whole world, with no campus built in", () => {
+    expect(WORLD_VIEW).toEqual({ lat: 20, lng: 0, zoom: 2 });
   });
   it("offers hint unlock tiers of $0.10, $0.25, $0.50 and $0.99", () => {
     expect(HINT_TIERS.map(formatHintPrice)).toEqual(["$0.10", "$0.25", "$0.50", "$0.99"]);
@@ -35,9 +35,23 @@ describe("vibe map pins", () => {
     expect(normalizePinLocation(95, 190)).toEqual({ lat: 85, lng: -170 });
     expect(normalizePinLocation(34.068912345, -118.445212345)).toEqual({ lat: 34.06891, lng: -118.44521 });
   });
-  it("flies in to zoom 16 for towns, 17 for villages and 18 for a school or street, and fits whole countries instead", () => {
-    expect([placeZoom("city"), placeZoom("town"), placeZoom("village"), placeZoom("hamlet"), placeZoom("school"), placeZoom("station")]).toEqual([16, 16, 17, 17, 18, 18]);
-    expect(placeZoom("country")).toBeNull();
+  it("gives every village, town, school and campus the same type wherever it is", () => {
+    expect([placeType("place", "village"), placeType("place", "hamlet"), placeType("boundary", "subdistrict"), placeType("place", "city")]).toEqual(["village", "hamlet", "subdistrict", "city"]);
+    expect([placeType("amenity", "school"), placeType("amenity", "college"), placeType("building", "university")]).toEqual(["school", "college", "university"]);
+    expect([placeType("highway", "residential"), placeType("railway", "station")]).toEqual(["street", "landmark"]);
+  });
+  it("frames villages and towns at zoom 14-16 and schools, colleges and campuses at 15-17", () => {
+    for (const type of ["village", "town", "hamlet"] as const) expect([PLACE_FRAMES[type].min, PLACE_FRAMES[type].max]).toEqual([14, 16]);
+    for (const type of ["school", "college", "university"] as const) expect([PLACE_FRAMES[type].min, PLACE_FRAMES[type].max]).toEqual([15, 17]);
+    const village = { type: "village" as const, lat: 28.8065, lng: 78.9365, bounds: boundsAround({ lat: 28.8065, lng: 78.9365 }, 2), area: false };
+    expect(framePlace(village, 9)).toEqual({ lat: 28.8065, lng: 78.9365, zoom: 15 });
+  });
+  it("fits a campus outline but never closer or wider than its range, staying on the place's own point when it is too big", () => {
+    const campus = { type: "university" as const, lat: 34.0709, lng: -118.4469, bounds: [[34.05, -118.46], [34.08, -118.43]] as [[number, number], [number, number]], area: true };
+    expect(framePlace(campus, 15.4).zoom).toBe(15);
+    expect(framePlace(campus, 19).zoom).toBe(17);
+    expect(framePlace(campus, 12)).toEqual({ lat: 34.0709, lng: -118.4469, zoom: 15 });
+    expect(framePlace(campus, 15.4).lat).toBeCloseTo(34.065, 3);
   });
   it("spells Hindi place names in Latin letters so they can be found", () => {
     expect(romanizeHindi("मुंडा पांडे")).toBe("munda pande");
